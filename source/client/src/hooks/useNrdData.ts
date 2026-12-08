@@ -35,7 +35,7 @@ function openCatalogCache(): Promise<IDBDatabase> {
   });
 }
 
-async function readCachedCatalog(): Promise<Product[]> {
+export async function readCachedCatalog(): Promise<Product[]> {
   if (!("indexedDB" in window)) return [];
   const db = await openCatalogCache();
   try {
