@@ -84,11 +84,12 @@ export async function consult(read: ReadPage, query: string, page: number, previ
   const found = new Map<string, Row>();
   let limited = false;
 
-  async function collect(value: string) {
-    const first = await read("description", value, 0, size);
+  const firstPages = new Map<string, Row>();
+  async function collect(value: string, limit = scanLimit) {
+    const first = firstPages.get(value) ?? await read("description", value, 0, size);
+    firstPages.set(value, first);
     const total = Math.max(1, pageCount(first));
-    limited ||= total > scanLimit;
-    for (let index = 0; index < Math.min(total, scanLimit); index++) {
+    for (let index = 0; index < Math.min(total, limit); index++) {
       const batch = index === 0 ? first : await read("description", value, index, size);
       for (const item of rowsOf(batch)) {
         if (qualifiersMatch(item, product, qualifiers)) {
@@ -97,10 +98,29 @@ export async function consult(read: ReadPage, query: string, page: number, previ
         }
       }
     }
+    return { truncated: total > limit, empty: rowsOf(first).length === 0 };
   }
 
-  await collect(seed);
-  if (!found.size && seed.length > 4) await collect(seed.slice(0, 4));
+  const first = await collect(seed, 1);
+  if (!found.size && first.empty && seed.length > 4) {
+    limited = (await collect(seed.slice(0, 4), preview ? 1 : 2)).truncated || limited;
+  }
+  if (first.truncated || !found.size) {
+    // A common name (e.g. chocolate) can fill many ACP pages before the requested brand.
+    // Narrow it upstream by querying the brand as a separate seed, then require both terms locally.
+    const brand = qualifiers[0].toLowerCase();
+    const variants = new Map([["kitkat", ["kit kat"]], ["tiojoao", ["tio joão", "tio joao"]]]);
+    const seeds = new Set([brand, ...(variants.get(normalize(brand).replaceAll(" ", "")) ?? [])]);
+    seeds.delete(seed);
+    for (const candidate of seeds) {
+      if (candidate.length < 3) continue;
+      limited = (await collect(candidate, preview ? 1 : 2)).truncated || limited;
+    }
+  }
+  if (first.truncated) {
+    if (!preview && !found.size) limited = (await collect(seed)).truncated || limited;
+    else limited = true;
+  }
   const matches = [...found.values()].sort(alphabetic);
   return { items: matches.slice(page * 20, (page + 1) * 20), pageIndex: page,
     totalPages: Math.ceil(matches.length / 20), totalCount: matches.length, partial: limited };
