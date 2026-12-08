@@ -35,11 +35,15 @@ export type ConsultationProduct = {
   auxDescriptions: string[];
 };
 
+export type ConsultationHint = Pick<ConsultationProduct, "code" | "barcode" | "description"> & { catalog?: boolean };
+
 export type ConsultationPage = {
   items: ConsultationProduct[];
   pageIndex: number;
   totalPages: number;
   totalCount: number;
+  partial?: boolean;
+  hints?: ConsultationHint[];
 };
 
 export type CommercialOffer = {
@@ -225,10 +229,11 @@ export async function configureConsultation(login: string, password: string) {
   await edge({ action: "configure", login: login.trim(), password }, token);
 }
 
-export async function searchConsultationProducts(query: string, page = 0, categoryId = "", fresh = false): Promise<ConsultationPage> {
-  const payload = await edge({ action: "search", query: query.trim(), page, categoryId, fresh });
+export async function searchConsultationProducts(query: string, page = 0, categoryId = "", fresh = false, preview = false): Promise<ConsultationPage> {
+  const payload = await edge({ action: "search", query: query.trim(), page, categoryId, fresh, preview });
   const items = Array.isArray(payload.items) ? payload.items.map(parseProduct).filter((item): item is ConsultationProduct => item !== null) : [];
-  const orderedItems = [...items].sort((left, right) =>
+  // The server ranks exact, prefix, suffix and middle matches. Do not sort those alphabetically again.
+  const orderedItems = /^\d+$/.test(query) ? items : [...items].sort((left, right) =>
     left.description.localeCompare(right.description, "pt-BR", { sensitivity: "base", numeric: true }),
   );
   return {
@@ -236,14 +241,35 @@ export async function searchConsultationProducts(query: string, page = 0, catego
     pageIndex: Math.max(0, Number(payload.pageIndex) || 0),
     totalPages: Math.max(0, Number(payload.totalPages) || 0),
     totalCount: Math.max(0, Number(payload.totalCount) || items.length),
+    partial: payload.partial === true,
   };
 }
 
-export async function refreshConsultationProduct(product: ConsultationProduct): Promise<{ product: ConsultationProduct; queriedAt: string }> {
-  const payload = await edge({ action: "detail", code: product.code, barcode: product.barcode, fresh: true });
-  const parsed = parseProduct(payload.item);
-  if (!parsed) throw new Error("O produto não foi localizado novamente.");
-  return { product: parsed, queriedAt: text(payload.queriedAt) || new Date().toISOString() };
+async function lookupDetail(code: string, barcode: string) {
+  const payload = await edge({ action: "detail", code, barcode, fresh: true });
+  const product = parseProduct(payload.item);
+  // Protect against stale deployments returning the first result instead of an exact identity.
+  if (!product || (code && product.code !== code) || (barcode && product.barcode !== barcode)) return null;
+  return { product, queriedAt: text(payload.queriedAt) || new Date().toISOString() };
+}
+
+export async function refreshConsultationProduct(product: ConsultationHint) {
+  const result = await lookupDetail(product.code, product.barcode);
+  if (!result) throw new Error("O produto não foi localizado novamente.");
+  return result;
+}
+
+export async function openConsultationHint(hint: ConsultationHint) {
+  if (!hint.catalog) return await refreshConsultationProduct(hint);
+  // The local catalog stores both types under “code”. Check the exact identifier, not a substring.
+  const [byCode, byBarcode] = await Promise.all([lookupDetail(hint.code, ""), lookupDetail("", hint.code)]);
+  if (byCode && byBarcode &&
+      (byCode.product.code !== byBarcode.product.code || byCode.product.barcode !== byBarcode.product.barcode)) {
+    throw new Error("O número corresponde a mais de um produto. Pesquise o EAN completo para confirmar o preço.");
+  }
+  const result = byCode ?? byBarcode;
+  if (!result) throw new Error("O produto do catálogo não foi localizado na consulta de preços.");
+  return result;
 }
 
 export async function loadConsultationCategories(): Promise<ConsultationCategory[]> {

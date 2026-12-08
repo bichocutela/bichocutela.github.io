@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
+import { consult, exactProduct, rowsOf } from "./search.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -187,40 +188,17 @@ function cleanQuery(value: unknown) {
   return typeof value === "string" ? value.trim().slice(0, 200) : "";
 }
 
-function preferredField(query: string) {
-  const numeric = /^\d+$/.test(query);
-  if (!numeric) return "description";
-  if ([8, 12, 13, 14].includes(query.length)) return "barCode";
-  return "code";
-}
-
-function itemsOf(payload: Json): Json[] {
-  return Array.isArray(payload.items) ? payload.items.filter((item): item is Json => Boolean(item && typeof item === "object")) : [];
-}
-
-function exactMatch(payload: Json, field: string, query: string) {
-  return itemsOf(payload).some((item) => String(item[field] ?? "").trim() === query);
-}
-
-async function searchProducts(query: string, page: number, categoryId: string, fresh: boolean) {
-  const field = preferredField(query);
-  const cacheKey = `${field}|${query}|${page}|${categoryId}`;
+async function searchProducts(query: string, page: number, categoryId: string, fresh: boolean, preview = false) {
+  const cacheKey = JSON.stringify(["search", query, page, categoryId, preview]);
   const cached = responseCache.get(cacheKey);
   if (!fresh && cached && cached.expiresAt > Date.now()) return cached.payload;
 
-  const params = new URLSearchParams({ pageSize: "20", pageIndex: String(page), [field]: query });
-  if (categoryId) params.set("productCategoryIds", categoryId);
-  let result = await sourceGet("Product/all", params);
-
-  if (page === 0 && field !== "description" && !exactMatch(result, field, query)) {
-    const alternate = field === "barCode" ? "code" : "barCode";
-    const altParams = new URLSearchParams({ pageSize: "20", pageIndex: "0", [alternate]: query });
-    if (categoryId) altParams.set("productCategoryIds", categoryId);
-    const alternateResult = await sourceGet("Product/all", altParams);
-    if (exactMatch(alternateResult, alternate, query) || itemsOf(result).length === 0) result = alternateResult;
-  }
-
-  responseCache.set(cacheKey, { expiresAt: Date.now() + 20_000, payload: result });
+  const result = await consult(async (field, value, sourcePage, size) => {
+    const params = new URLSearchParams({ pageSize: String(size), pageIndex: String(sourcePage), [field]: value });
+    if (categoryId) params.set("productCategoryIds", categoryId);
+    return await sourceGet("Product/all", params);
+  }, query, page, preview);
+  if (result.partial !== true) responseCache.set(cacheKey, { expiresAt: Date.now() + 20_000, payload: result });
   if (responseCache.size > 120) {
     for (const [key, value] of responseCache) if (value.expiresAt < Date.now()) responseCache.delete(key);
   }
@@ -228,15 +206,20 @@ async function searchProducts(query: string, page: number, categoryId: string, f
 }
 
 async function productDetails(code: string, barcode: string, fresh: boolean) {
-  const key = code ? `detail-code:${code}` : `detail-barcode:${barcode}`;
+  const key = JSON.stringify(["detail", code, barcode]);
   const cached = responseCache.get(key);
   if (!fresh && cached && cached.expiresAt > Date.now()) return cached.payload;
   const params = new URLSearchParams({ pageSize: "20", pageIndex: "0" });
   if (code) params.set("code", code);
   else params.set("barCode", barcode);
   const result = await sourceGet("Product/all", params);
-  const items = itemsOf(result);
-  const exact = items.find((item) => code ? String(item.code ?? "") === code : String(item.barCode ?? "") === barcode) ?? items[0] ?? null;
+  const items = rowsOf(result);
+  // The code filter can return other packaging variants. Never confirm a price for another EAN.
+  let exact = exactProduct(items, code, barcode);
+  if (!exact && code && barcode) {
+    const alternate = await sourceGet("Product/all", new URLSearchParams({ pageSize: "20", pageIndex: "0", barCode: barcode }));
+    exact = exactProduct(rowsOf(alternate), code, barcode);
+  }
   const payload = { item: exact, queriedAt: new Date().toISOString() };
   responseCache.set(key, { expiresAt: Date.now() + 15_000, payload });
   return payload;
@@ -290,9 +273,9 @@ Deno.serve(async (req: Request) => {
     if (action === "search") {
       const query = cleanQuery(body.query);
       if (query.length < 2) return json(req, { items: [], pageIndex: 0, totalPages: 0, totalCount: 0 });
-      const page = Math.max(0, Math.min(500, Number(body.page) || 0));
+      const page = Math.max(0, Math.min(500, Math.trunc(Number(body.page) || 0)));
       const categoryId = cleanQuery(body.categoryId);
-      const payload = await searchProducts(query, page, categoryId, body.fresh === true);
+      const payload = await searchProducts(query, page, categoryId, body.fresh === true, body.preview === true);
       return json(req, payload);
     }
 

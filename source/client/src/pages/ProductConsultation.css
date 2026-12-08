@@ -92,3 +92,8 @@
   .pc-results,
   .pc-pagination { width: min(1400px, calc(100% - 72px)); }
 }
+
+.pc-result-identifiers { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .79rem; }
+.pc-result-identifiers mark { padding: 0 .12em; border-radius: 3px; font-weight: 800; color: #281b00; background: #ffe592; }
+.pc-code-hint { text-align: left; width: 100%; display: grid; gap: 4px; padding: 12px 14px; border: 1px solid #dedede; border-radius: 14px; background: #fff; color: #252229; }
+.pc-search-note { margin: 4px 0; font-size: .82rem; color: #69616f; }

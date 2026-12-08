@@ -1,6 +1,6 @@
 import ProductThumbnail from "@/components/ProductThumbnail";
 import OfferImage from "@/components/OfferImage";
-import { barcodeSvgFor } from "@/lib/androidBarcode";
+import { barcodeSvgFor, validEan13 } from "@/lib/androidBarcode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -22,6 +22,8 @@ import { toast } from "sonner";
 import { nrdAuth } from "@/lib/firebase";
 import { copyCardAsImage } from "@/lib/copyCardImage";
 import SyncedConsultationBanner from "@/components/SyncedConsultationBanner";
+import { readCachedCatalog } from "@/hooks/useNrdData";
+import { matchingConsultationHints, queryIdentifiers } from "@/lib/consultationIdentifiers";
 import {
   addConsultationProductToNrd,
   configureConsultation,
@@ -33,11 +35,13 @@ import {
   loadNrdCategories,
   offersForProduct,
   observeOfferValidityDocument,
+  openConsultationHint,
   refreshConsultationProduct,
   searchConsultationProducts,
   type CommercialOffer,
   type OfferValidityDocument,
   type ConsultationCategory,
+  type ConsultationHint,
   type ConsultationPage,
   type ConsultationProduct,
 } from "@/lib/productConsultation";
@@ -128,6 +132,8 @@ export default function ProductConsultation() {
   const [configureOpen, setConfigureOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const requestSequence = useRef(0);
+  const knownCodes = useRef(new Map<string, ConsultationHint>());
+  const catalogCache = useRef<{ expiresAt: number; products: ReturnType<typeof readCachedCatalog> } | null>(null);
   const skipNextDebouncedSearch = useRef<string | null>(null);
 
   useEffect(() => {
@@ -153,25 +159,46 @@ export default function ProductConsultation() {
     return () => { alive = false; };
   }, [selected, offerValidityDocument]);
 
-  async function runSearch(targetPage = 0, fresh = false, searchOverride?: string, categoryOverride?: string) {
-    const clean = (searchOverride ?? query).trim();
+  async function runSearch(targetPage = 0, fresh = false, searchOverride?: string, categoryOverride?: string, preview = false) {
+    const typed = (searchOverride ?? query).trim();
+    const isScaleLabel = (/^225\d{10}$/.test(typed) && validEan13(typed)) || /^225\d{17}$/.test(typed);
+    const clean = isScaleLabel ? typed.slice(1, 7) : typed;
+    const numeric = /^\d+$/.test(clean);
     const activeCategoryId = categoryOverride ?? categoryId;
-    if (clean.length < 2) {
-      setPage(emptyPage());
-      setError("");
-      return;
-    }
+    if (!clean || (!numeric && clean.length < 2)) return;
     const sequence = ++requestSequence.current;
     setLoading(true);
     setError("");
+    const useLocal = numeric && !activeCategoryId && targetPage === 0;
+    if (useLocal && (!catalogCache.current || catalogCache.current.expiresAt <= Date.now())) {
+      catalogCache.current = { expiresAt: Date.now() + 30_000, products: readCachedCatalog().catch(() => []) };
+    }
+    const local = useLocal && catalogCache.current ? catalogCache.current.products : Promise.resolve([]);
+    const remember = (products: ConsultationProduct[]) => {
+      for (const { code, barcode, description } of products) {
+        const key = JSON.stringify([code, barcode]);
+        knownCodes.current.delete(key);
+        knownCodes.current.set(key, { code, barcode, description });
+        if (knownCodes.current.size > 3_000) {
+          const oldest = knownCodes.current.keys().next().value;
+          if (oldest !== undefined) knownCodes.current.delete(oldest);
+        }
+      }
+    };
     try {
-      const result = await searchConsultationProducts(clean, targetPage, activeCategoryId, fresh);
+      const localOnly = numeric && (clean.length === 1 || (preview && clean.length < 3));
+      const result = localOnly ? emptyPage() : await searchConsultationProducts(clean, targetPage, activeCategoryId, fresh, preview);
+      const catalog = await local;
       if (sequence !== requestSequence.current) return;
+      if (numeric && targetPage === 0 && !activeCategoryId) result.hints = matchingConsultationHints(clean, result.items, knownCodes.current.values(), catalog);
+      remember(result.items);
       setPage(result);
-      if (result.items.length === 1 && /^\d+$/.test(clean)) void openProduct(result.items[0]);
+      if (!preview && result.items.length === 1 && numeric &&
+          (result.items[0].code === clean || result.items[0].barcode === clean)) void openProduct(result.items[0]);
     } catch (failure) {
+      const catalog = await local;
       if (sequence !== requestSequence.current) return;
-      setPage(emptyPage());
+      setPage({ ...emptyPage(), hints: numeric && !activeCategoryId ? matchingConsultationHints(clean, [], knownCodes.current.values(), catalog) : [] });
       setError(failure instanceof Error ? failure.message : "Não foi possível concluir a consulta.");
     } finally {
       if (sequence === requestSequence.current) setLoading(false);
@@ -179,21 +206,34 @@ export default function ProductConsultation() {
   }
 
   useEffect(() => {
-    if (query.trim().length < 2) {
-      requestSequence.current += 1;
-      setPage(emptyPage());
-      setLoading(false);
-      setError("");
-      return;
-    }
-    const searchKey = `${query.trim()}|${categoryId}`;
+    const trimmed = query.trim();
+    const searchKey = `${trimmed}|${categoryId}`;
     if (skipNextDebouncedSearch.current === searchKey) {
       skipNextDebouncedSearch.current = null;
       return;
     }
-    const timer = window.setTimeout(() => { void runSearch(0, false); }, 180);
+    requestSequence.current += 1;
+    setPage(emptyPage());
+    setError("");
+    if (!trimmed || (trimmed.length < 2 && !/^\d$/.test(trimmed))) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const timer = window.setTimeout(() => { void runSearch(0, false, undefined, undefined, true); }, 300);
     return () => window.clearTimeout(timer);
   }, [query, categoryId]);
+
+  async function openHint(hint: ConsultationHint) {
+    try {
+      const result = await openConsultationHint(hint);
+      setSelected(result.product);
+      setQueriedAt(result.queriedAt);
+      setSelectedOffers([]);
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : "Não foi possível confirmar o preço.");
+    }
+  }
 
   async function openProduct(product: ConsultationProduct) {
     setSelected(product);
@@ -258,9 +298,9 @@ export default function ProductConsultation() {
   const resultLabel = useMemo(() => {
     if (!query.trim()) return "Digite o nome, código ou código de barras";
     if (loading && !page.items.length) return "Buscando produtos...";
-    if (!page.totalCount) return "Nenhum produto encontrado";
+    if (!page.totalCount) return page.hints?.length ? "Códigos compatíveis" : "Nenhum produto encontrado";
     return `${page.totalCount.toLocaleString("pt-BR")} resultado${page.totalCount === 1 ? "" : "s"}`;
-  }, [query, loading, page.totalCount, page.items.length]);
+  }, [query, loading, page.totalCount, page.items.length, page.hints?.length]);
 
   return <main className="pc-page">
     <header className="pc-header">
@@ -273,7 +313,7 @@ export default function ProductConsultation() {
       <div className="pc-search-row">
         <label className="pc-search-field">
           <Search size={20} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome, código ou cód. de barras" autoComplete="off" inputMode="search" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Trecho do código, EAN ou produto#marca" autoComplete="off" inputMode="search" />
           {query && <button onClick={() => setQuery("")} aria-label="Limpar"><X size={18} /></button>}
         </label>
         <button className="pc-camera-button" onClick={openCameraScanner} aria-label="Ler código pela câmera"><Camera /></button>
@@ -285,14 +325,26 @@ export default function ProductConsultation() {
         <span>{resultLabel}</span>
         {loading && <span className="pc-spinner"><RefreshCw size={15} /></span>}
       </div>
+      {page.partial && <p className="pc-search-note">{query.includes("#") ?
+        "Resultados limitados. Se estiver digitando, toque em Pesquisar produto para ampliar a busca." :
+        "Uma das consultas não respondeu. Tente novamente para conferir os dois tipos de código."}</p>}
       {configured === false && role && <button className="pc-config-warning" onClick={() => setConfigureOpen(true)}>Configurar acesso à consulta</button>}
       {error && <p className="pc-error">{error}</p>}
       {role === "mestre" && query.trim().length >= 2 && <button className="pc-diagnostic" onClick={() => void handleDiagnostic()}><ClipboardCopy size={16} /> Copiar diagnóstico</button>}
     </section>
 
     <section className="pc-results" aria-live="polite">
-      {page.items.map((product) => <ProductResultCard key={product.id} product={product} validityDocument={offerValidityDocument} onOpen={() => void openProduct(product)} />)}
-      {query.trim().length >= 2 && !loading && !page.items.length && !error && <div className="pc-empty"><Search size={28} /><strong>Nenhum produto encontrado</strong><span>Tente parte do nome ou confira o código digitado.</span></div>}
+      {page.items.map((product) => <ProductResultCard key={JSON.stringify([product.id, product.code, product.barcode])} product={product} query={query} validityDocument={offerValidityDocument} onOpen={() => void openProduct(product)} />)}
+      {!!page.hints?.length && <>
+        <p className="pc-search-note">Códigos compatíveis · toque para consultar o preço</p>
+        {page.hints.map(hint => <button className="pc-code-hint" key={JSON.stringify([hint.code, hint.barcode])} onClick={() => void openHint(hint)}>
+          <strong>{hint.description}</strong><ProductCodes product={hint} query={query} />
+        </button>)}
+      </>}
+      {query.trim().length >= 2 && !loading && !page.items.length && !page.hints?.length && !error && <div className="pc-empty">
+        <Search size={28} /><strong>Nenhum produto encontrado</strong>
+        <span>{/^\d+$/.test(query.trim()) ? "Nenhum EAN ou código interno compatível nos resultados disponíveis." : "Tente parte do nome ou use produto#marca."}</span>
+      </div>}
     </section>
 
     {page.totalPages > 1 && <nav className="pc-pagination" aria-label="Paginação">
@@ -317,7 +369,15 @@ export default function ProductConsultation() {
   </main>;
 }
 
-function ProductResultCard({ product, validityDocument, onOpen }: { product: ConsultationProduct; validityDocument: OfferValidityDocument; onOpen: () => void }) {
+function ProductCodes({ product, query }: { product: ConsultationHint; query: string }) {
+  const fields = queryIdentifiers(product, query);
+  if (!fields.length) return <span>Código não informado</span>;
+  return <span className="pc-result-identifiers">{fields.map(({ label, value, start, length }) => <span key={label}>
+    {label}: {start >= 0 ? <>{value.slice(0, start)}<mark>{value.slice(start, start + length)}</mark>{value.slice(start + length)}</> : value}
+  </span>)}</span>;
+}
+
+function ProductResultCard({ product, query, validityDocument, onOpen }: { product: ConsultationProduct; query: string; validityDocument: OfferValidityDocument; onOpen: () => void }) {
   const [offers, setOffers] = useState<CommercialOffer[]>([]);
   useEffect(() => {
     let alive = true;
@@ -339,7 +399,7 @@ function ProductResultCard({ product, validityDocument, onOpen }: { product: Con
   return <button className={`pc-product-card pc-copyable-card${featured ? " pc-product-card--promo" : ""}`} onClick={onOpen} onContextMenu={copyCard}>
     <span className="pc-product-identity"><ProductThumbnail code={product.code} barcode={product.barcode} name={product.description}/><div className="pc-product-copy">
       <strong>{product.description}</strong>
-      <span>Código: {product.code || "não informado"}{product.barcode ? ` · EAN: ${product.barcode}` : ""}</span>
+      <ProductCodes product={product} query={query} />
       <small>{product.categories.length ? product.categories.join(" · ") : "Varejo"}</small>
       {featured && <div className="pc-promo-badge">OFERTA</div>}
     </div>
