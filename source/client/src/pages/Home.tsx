@@ -8,8 +8,10 @@ import NotificationSettings from "@/components/NotificationSettings";
 import { listenForegroundNotifications } from "@/lib/notifications";
 import "./EncartesModal.css";
 import { MapPin } from "lucide-react";
-import { useLauncherIcon, usePwaVisibility } from "@/contexts/PwaContext";
+import { useLauncherIcon, useNrdBanners, usePwaVisibility } from "@/contexts/PwaContext";
 import { launcherIconAssets } from "@/lib/launcherIconAssets";
+import { bannerTransform, heroBanner } from "@/lib/nrdBanners";
+import { useBannerImage } from "@/hooks/useBannerImage";
 import { useLocation } from "wouter";
 /** Catálogo em Movimento: wayfinding de varejo, foco na consulta e contraste garantido. */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -41,7 +43,6 @@ import {
   type NrdNotification,
 } from "@/lib/notificationHistory";
 import {
-  activeBackgroundFor,
   normalizeSearch,
   type Product,
   type ThemeKey,
@@ -193,8 +194,10 @@ export default function Home() {
   }, []);
 
   const effectiveTheme = preferences.theme;
-  const activeBackground = activeBackgroundFor(settings, effectiveTheme);
-  const heroImage = activeBackground?.url ?? officialThemeBanners[effectiveTheme];
+  const bannerState = useNrdBanners();
+  const activeBackground = heroBanner(bannerState.settings, effectiveTheme, bannerState.today);
+  const remoteHeroImage = useBannerImage(activeBackground?.url);
+  const heroImage = officialThemeBanners[effectiveTheme];
   const accent = themeOptions.find((item) => item.key === effectiveTheme)?.color ?? "#23834A";
   const activeCategories = categories.filter((item) => item.isActive);
 
@@ -320,6 +323,7 @@ export default function Home() {
   return (
     <main className="nrd-app" style={pageStyle}>
       <header className="nrd-hero" aria-label={`Banner do tema ${effectiveTheme}`}>
+        {activeBackground && remoteHeroImage && <img className="nrd-hero__remote-image" src={remoteHeroImage} referrerPolicy="no-referrer" alt="" style={{ transform: bannerTransform(activeBackground) }} />}
         <div className="nrd-hero__content">
           <button className="nrd-icon-button" onClick={() => setDrawerOpen(true)} aria-label="Abrir menu">
             <Menu size={22} />
