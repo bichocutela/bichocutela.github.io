@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { bannerDate, bannerSnapshot, bannerTransform, bannerUrls, decodePublicBanners, heroBanner, readBanners, scheduledBanner } from "./nrdBanners";
+
+const row = (id: string, startDate: string, endDate = "") => ({
+  id, url: `https://example.com/${id}.png`, startDate, endDate, isActive: true,
+});
+describe("fundos do Painel Mestre no PWA", () => {
+  it("prioriza o agendamento do tema, depois o fundo padrão publicado", () => {
+    const config = readBanners({
+      appearanceThemeBackgrounds: { multicolor: [row("older", "2026-12-01"), row("today", "2026-12-08", "2026-12-08")] },
+      appearanceDefaultThemeBackgrounds: { glass: { url: "https://example.com/glass.png" } },
+    });
+    expect(heroBanner(config, "multicolor", "2026-12-08")?.id).toBe("today");
+    expect(heroBanner(config, "multicolor", "2026-12-09")?.id).toBe("older");
+    expect(heroBanner(config, "glass", "2026-12-09")?.id).toBe("default-glass");
+    expect(heroBanner(config, "red", "2026-12-09")).toBeNull();
+  });
+
+  it("separa o fundo de Consultar Preços e respeita a virada de Natal/RN", () => {
+    const config = readBanners({
+      appearanceThemeBackgrounds: { multicolor: [row("home", "2026-12-01")] },
+      appearanceConsultationBackgrounds: [row("bad", ""), row("consultation", "2026-12-01", "2026-12-08")],
+    });
+    const before = bannerDate(new Date("2026-12-09T02:59:59Z"));
+    const after = bannerDate(new Date("2026-12-09T03:00:00Z"));
+    expect(before).toBe("2026-12-08");
+    expect(scheduledBanner(config.consultation, before)?.id).toBe("consultation");
+    expect(scheduledBanner(config.consultation, after)).toBeNull();
+  });
+
+  it("decodifica os fundos públicos do Firestore e ignora outros campos", () => {
+    const fields = decodePublicBanners({ fields: {
+      privateSetting: { stringValue: "ignored" },
+      appearanceConsultationBackgrounds: { arrayValue: { values: [{ mapValue: { fields: {
+        url: { stringValue: "https://example.com/banner.png" }, id: { stringValue: "dal" },
+        isActive: { booleanValue: true }, startDate: { stringValue: "2026-12-08" },
+        imageOffsetX: { doubleValue: 0.2 }, imageScale: { integerValue: "2" },
+      } } }] } },
+    } });
+    expect(fields).not.toHaveProperty("privateSetting");
+    expect(bannerSnapshot({ ...fields, privateSetting: true })).not.toHaveProperty("privateSetting");
+    const active = scheduledBanner(readBanners(fields).consultation, "2026-12-08");
+    expect(active?.id).toBe("dal");
+    expect(bannerTransform(active!)).toContain("translate(10%, 0%) scale(2)");
+  });
+
+  it("usa uma imagem direta para o Drive e preserva resource keys e versões", () => {
+    expect(bannerUrls("https://drive.google.com/uc?export=download&id=abc-01")[0])
+      .toBe("https://lh3.googleusercontent.com/d/abc-01");
+    expect(bannerUrls("https://drive.google.com/file/d/abc-01/view?resourcekey=share")[0]).toContain("resourcekey=share");
+    expect(bannerUrls("https://lh3.googleusercontent.com/d/abc-01?v=2")).toEqual(["https://lh3.googleusercontent.com/d/abc-01?v=2"]);
+    expect(bannerUrls("javascript:alert(1)")).toEqual([]);
+  });
+});
