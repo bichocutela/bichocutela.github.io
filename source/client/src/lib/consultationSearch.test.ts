@@ -50,13 +50,23 @@ describe("Consultar Preços no PWA", () => {
   });
 
   it("preserva a pesquisa comum e não consulta mais páginas do que o limite na pesquisa com marca", async () => {
-    const read = vi.fn(async () => ({ items: [{ code: "1", description: "Chocolate KitKat" }], totalPages: 80 }));
+    const read = vi.fn(async (_field: string, _query: string, _page: number) => ({ items: [{ code: "1", description: "Chocolate KitKat" }], totalPages: 80 }));
     await consult(read, "chocolate", 2, false);
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith("description", "chocolate", 2, 20);
     read.mockClear();
     expect((await consult(read, "chocolate#kitkat", 0, true)).partial).toBe(true);
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls.every(call => call[2] === 0)).toBe(true);
+  });
+
+  it("usa a marca como semente quando o nome genérico ocupa muitas páginas", async () => {
+    const row = { code: "8", description: "Chocolate Kit Kat 41g" };
+    const read = vi.fn(async (_field: string, seed: string) => ({
+      items: seed === "kit kat" ? [row] : [{ code: "7", description: "Chocolate Garoto" }],
+      totalPages: seed === "chocolate" ? 80 : 1,
+    }));
+    expect((await consult(read, "chocolate#kitkat", 0, false)).items).toEqual([row]);
+    expect(read.mock.calls.map(call => call[1])).toEqual(["chocolate", "kitkat", "kit kat"]);
   });
 
   it("nunca escolhe um preço de outro EAN ou de um código ambíguo", () => {
