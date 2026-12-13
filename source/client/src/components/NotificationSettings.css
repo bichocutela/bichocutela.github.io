@@ -1,0 +1,80 @@
+.nrd-notification-settings {
+  display: grid;
+  gap: 14px;
+}
+.nrd-notification-settings h3 {
+  font-size: 20px;
+  font-weight: 700;
+}
+.nrd-notification-settings > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nrd-notification-settings fieldset {
+  border: 1px solid #b6c0cb;
+  border-radius: 20px;
+  padding: 14px;
+}
+.nrd-notification-settings fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+.nrd-notification-settings small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #657180;
+}
+.nrd-notification-settings p {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.nrd-notification-settings button {
+  border: 0;
+  border-radius: 24px;
+  background: #b79413;
+  color: white;
+  padding: 12px;
+  font-weight: 700;
+}
+
+.nrd-notification-preferences {
+  margin: 1rem 0 .7rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: .85rem;
+}
+.nrd-notification-preferences > summary {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 44px;
+  cursor: pointer;
+  padding: .6rem .8rem;
+  list-style: none;
+  color: inherit;
+  font-size: .88rem;
+  font-weight: 800;
+}
+.nrd-notification-preferences > summary::-webkit-details-marker { display: none; }
+.nrd-notification-preferences > summary > span { flex: 1; }
+.nrd-notification-preferences > summary > svg { flex-shrink: 0; }
+.nrd-notification-preferences[open] > summary > svg:last-child { transform: rotate(180deg); }
+.nrd-notification-preferences-body {
+  padding: .85rem;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.nrd-notification-preferences .nrd-notification-settings small { color: inherit; opacity: .82; }
+.nrd-notification-preferences .nrd-notification-settings input { accent-color: var(--accent); }
+.nrd-notification-preferences .nrd-notification-settings button {
+  background: var(--accent);
+  color: var(--accent-contrast, white);
+}
+.nrd-notification-preferences .nrd-notification-settings button:disabled { opacity: .65; }
+.nrd-modal--notifications { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+@supports (height: 90dvh) {
+  .nrd-modal.nrd-modal--notifications { max-height: min(48rem, 90dvh); }
+}

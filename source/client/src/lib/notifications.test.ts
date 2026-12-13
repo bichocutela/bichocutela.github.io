@@ -76,3 +76,15 @@ it("respects training and promotion opt-in preferences", () => {
   expect(policy.content(promotion, {}, now)?.url).toBe("/?promocoes=1");
   expect(policy.content(promotion, { promotionUpdated: false }, now)).toBeNull();
 });
+
+it("never delivers Android update notices even with an opt-in from an older PWA", () => {
+  expect(policy.normalize({ appUpdate: true, productAdded: false }).appUpdate).toBe(false);
+  expect(policy.normalize({ appUpdate: true, productAdded: false }).productAdded).toBe(false);
+  expect(policy.content({ data: { type: "APP_UPDATE" } }, { appUpdate: true }, now)).toBeNull();
+});
+
+it("excludes prior Android update notices from the PWA history", async () => {
+  const { isPwaHistoryNotification } = await import("./notificationHistory");
+  expect(["NEW_PRODUCT", "APP_UPDATE", "CODE_CHANGED", "NEW_ENCARTE"].filter(isPwaHistoryNotification))
+    .toEqual(["NEW_PRODUCT", "CODE_CHANGED", "NEW_ENCARTE"]);
+});
