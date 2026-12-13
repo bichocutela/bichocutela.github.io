@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import "./NotificationSettings.css";
 import {
   defaultNotifications,
   notificationDeliveryStatus,
@@ -15,16 +16,22 @@ export default function NotificationSettings({
 }) {
   const [prefs, setPrefs] =
       useState<NotificationPreferences>(defaultNotifications),
+    [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [delivery, setDelivery] = useState("");
+  const encarteGroup = useId();
   useEffect(() => {
     let active = true;
     const refresh = () => {
       void notificationDeliveryStatus().then(status => { if (active) setDelivery(status); })
         .catch(() => { if (active) setDelivery("Não foi possível consultar a inscrição neste navegador."); });
     };
-    void readNotificationPreferences().then(saved => { if (active) setPrefs(saved); }).catch(() => undefined);
+    void readNotificationPreferences().then(saved => {
+      if (active) { setPrefs(saved); setLoaded(true); }
+    }).catch(() => {
+      if (active) setMessage("Não foi possível carregar suas preferências. Reabra o NRD e tente novamente.");
+    });
     refresh();
     window.addEventListener("focus", refresh);
     window.addEventListener("nrd-notification-registration", refresh);
@@ -44,7 +51,7 @@ export default function NotificationSettings({
         !prefs.enabled
       )
         throw Error(
-          "Ative primeiro as notificações gerais nas Configurações do NRD."
+          "Ative primeiro as notificações gerais no sininho da tela inicial do NRD."
         );
       setPrefs(await saveNotificationPreferences(prefs));
       setMessage("Preferências de notificação salvas.");
@@ -60,7 +67,6 @@ export default function NotificationSettings({
     ["productAdded", "Produto adicionado"],
     ["codeChanged", "Código alterado"],
     ["suggestionFixed", "Sugestão corrigida"],
-    ["appUpdate", "Atualização do aplicativo"],
     ["promotionUpdated", "Promoções atualizadas"],
     ["trainingEnabled", "Novos treinamentos"],
   ];
@@ -71,7 +77,7 @@ export default function NotificationSettings({
           ? "Notificações de encartes"
           : trainingOnly
             ? "Notificações de treinamento"
-            : "Notificações"}
+            : "Preferências deste dispositivo"}
       </h3>
       {!encartesOnly &&
         flags
@@ -82,7 +88,7 @@ export default function NotificationSettings({
               <input
                 type="checkbox"
                 checked={prefs[key] === true}
-                disabled={busy}
+                disabled={busy || !loaded}
                 onChange={e =>
                   setPrefs(v => ({ ...v, [key]: e.target.checked }))
                 }
@@ -106,10 +112,10 @@ export default function NotificationSettings({
             <label key={mode}>
               <input
                 type="radio"
-                name="encarte-mode"
+                name={encarteGroup}
                 checked={prefs.encarteMode === mode}
                 onChange={() => setPrefs(v => ({ ...v, encarteMode: mode }))}
-                disabled={busy}
+                disabled={busy || !loaded}
               />
               <span>
                 <strong>{label}</strong>
@@ -127,7 +133,7 @@ export default function NotificationSettings({
       {message && <p role="status">{message}</p>}
       <button
         className="nrd-promo-primary"
-        disabled={busy}
+        disabled={busy || !loaded}
         onClick={() => void save()}
       >
         {busy ? "Salvando…" : "Salvar notificações"}

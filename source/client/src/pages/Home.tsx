@@ -18,6 +18,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Apple,
   Bell,
+  SlidersHorizontal,
+  ChevronDown,
   Check,
   ChevronRight,
   Download,
@@ -505,7 +507,7 @@ function ProductDetail({ product, favorite, onClose, onFavorite }: { product: Pr
 }
 
 function PreferencesModal({ preferences, onChange, onClose }: { preferences: LocalPreferences; onChange: (value: LocalPreferences) => void; onClose: () => void }) {
-  return <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="nrd-modal nrd-modal--preferences" role="dialog" aria-modal="true" aria-label="Configurações" onMouseDown={(event) => event.stopPropagation()}><header><div><p>Preferências deste dispositivo</p><h2>Configurações</h2></div><button onClick={onClose} aria-label="Fechar"><X /></button></header><div className="nrd-preference-block"><p className="nrd-setting-title">Modo de aparência</p><div className="nrd-choice-row">{(["system", "light", "dark"] as const).map((mode) => <button key={mode} className={preferences.mode === mode ? "is-selected" : ""} onClick={() => onChange({ ...preferences, mode })}>{mode === "system" ? "Sistema" : mode === "light" ? "Claro" : "Escuro"}{preferences.mode === mode && <Check size={15} />}</button>)}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tema do aplicativo</p><small className="nrd-local-theme-note">O tema é uma preferência deste dispositivo. O fundo publicado pelo Mestre será aplicado automaticamente ao tema escolhido.</small><div className="nrd-theme-options">{themeOptions.map((theme) => <button key={theme.key} aria-label={`Tema ${theme.label}`} title={theme.label} className={preferences.theme === theme.key ? "is-selected" : ""} onClick={() => onChange({ ...preferences, theme: theme.key })} style={{ "--swatch": theme.color } as React.CSSProperties}><span />{preferences.theme === theme.key && <Check size={13} />}</button>)}</div><div className="nrd-theme-label">{themeOptions.find((item) => item.key === preferences.theme)?.label}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tamanho das letras</p><div className="nrd-choice-row">{(["small", "default", "large"] as const).map((scale) => <button key={scale} className={preferences.fontScale === scale ? "is-selected" : ""} onClick={() => onChange({ ...preferences, fontScale: scale })}>{scale === "small" ? "Pequeno" : scale === "default" ? "Padrão" : "Grande"}{preferences.fontScale === scale && <Check size={15} />}</button>)}</div></div><div className="nrd-preference-block"><NotificationSettings/></div><div className="nrd-preference-block nrd-preference-block--hint"><Bell size={18} /><div><strong>Avisos no dispositivo</strong><p>As permissões de notificação continuam sob controle do navegador.</p></div></div></section></div>;
+  return <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="nrd-modal nrd-modal--preferences" role="dialog" aria-modal="true" aria-label="Configurações" onMouseDown={(event) => event.stopPropagation()}><header><div><p>Preferências deste dispositivo</p><h2>Configurações</h2></div><button onClick={onClose} aria-label="Fechar"><X /></button></header><div className="nrd-preference-block"><p className="nrd-setting-title">Modo de aparência</p><div className="nrd-choice-row">{(["system", "light", "dark"] as const).map((mode) => <button key={mode} className={preferences.mode === mode ? "is-selected" : ""} onClick={() => onChange({ ...preferences, mode })}>{mode === "system" ? "Sistema" : mode === "light" ? "Claro" : "Escuro"}{preferences.mode === mode && <Check size={15} />}</button>)}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tema do aplicativo</p><small className="nrd-local-theme-note">O tema é uma preferência deste dispositivo. O fundo publicado pelo Mestre será aplicado automaticamente ao tema escolhido.</small><div className="nrd-theme-options">{themeOptions.map((theme) => <button key={theme.key} aria-label={`Tema ${theme.label}`} title={theme.label} className={preferences.theme === theme.key ? "is-selected" : ""} onClick={() => onChange({ ...preferences, theme: theme.key })} style={{ "--swatch": theme.color } as React.CSSProperties}><span />{preferences.theme === theme.key && <Check size={13} />}</button>)}</div><div className="nrd-theme-label">{themeOptions.find((item) => item.key === preferences.theme)?.label}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tamanho das letras</p><div className="nrd-choice-row">{(["small", "default", "large"] as const).map((scale) => <button key={scale} className={preferences.fontScale === scale ? "is-selected" : ""} onClick={() => onChange({ ...preferences, fontScale: scale })}>{scale === "small" ? "Pequeno" : scale === "default" ? "Padrão" : "Grande"}{preferences.fontScale === scale && <Check size={15} />}</button>)}</div></div></section></div>;
 }
 
 function InstallModal({ onInstall, onClose }: { onInstall: () => void; onClose: () => void }) {
@@ -524,7 +526,48 @@ function QrInstallModal({ platform, onInstallPwa, onClose }: { platform: "iphone
 }
 
 function NotificationsModal({ notifications, onOpen, onReadAll, onClose }: { notifications: NrdNotification[]; onOpen: (notification: NrdNotification) => void; onReadAll: () => void; onClose: () => void }) {
-  return <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="nrd-modal nrd-modal--notifications" role="dialog" aria-modal="true" aria-label="Notificações" onMouseDown={(event) => event.stopPropagation()}><header><div><p>Central de avisos</p><h2>Notificações</h2></div><button onClick={onClose} aria-label="Fechar"><X /></button></header><div className="nrd-notification-toolbar"><span>{notifications.filter((item) => !item.read).length} não lida{notifications.filter((item) => !item.read).length === 1 ? "" : "s"}</span>{notifications.some((item) => !item.read) && <button onClick={onReadAll}>Marcar todas como lidas</button>}</div>{notifications.length ? <div className="nrd-notification-list">{notifications.map((notification) => <button key={notification.id} className={`nrd-notification-item ${notification.read ? "is-read" : "is-unread"}`} onClick={() => onOpen(notification)}><span className="nrd-notification-dot" /><span className="nrd-notification-copy"><strong>{notification.title}</strong><span>{notification.body}</span><small>{notificationTypeLabel(notification.type)} · {formatNotificationTime(notification.receivedAt)}</small></span><ChevronRight size={18} /></button>)}</div> : <div className="nrd-notification-empty"><Bell size={32} /><strong>Você está em dia</strong><span>Nenhuma notificação recebida neste dispositivo.</span></div>}</section></div>;
+  const unread = notifications.filter((item) => !item.read).length;
+  return (
+    <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="nrd-modal nrd-modal--notifications" role="dialog" aria-modal="true" aria-label="Notificações" onMouseDown={(event) => event.stopPropagation()}>
+        <header>
+          <div><p>Central de avisos</p><h2>Notificações</h2></div>
+          <button onClick={onClose} aria-label="Fechar"><X /></button>
+        </header>
+        <details className="nrd-notification-preferences">
+          <summary>
+            <SlidersHorizontal size={18} aria-hidden="true" />
+            <span>Escolher quais avisos receber</span>
+            <ChevronDown size={18} aria-hidden="true" />
+          </summary>
+          <div className="nrd-notification-preferences-body"><NotificationSettings /></div>
+        </details>
+        <div className="nrd-notification-toolbar">
+          <span>{unread} não {unread === 1 ? "lida" : "lidas"}</span>
+          {unread > 0 && <button onClick={onReadAll}>Marcar todas como lidas</button>}
+        </div>
+        {notifications.length ? (
+          <div className="nrd-notification-list">
+            {notifications.map((notification) => (
+              <button key={notification.id} className={`nrd-notification-item ${notification.read ? "is-read" : "is-unread"}`} onClick={() => onOpen(notification)}>
+                <span className="nrd-notification-dot" aria-hidden="true" />
+                <span className="nrd-notification-copy">
+                  <strong>{notification.title}{!notification.read && <span className="sr-only"> (Não lida)</span>}</strong>
+                  <span>{notification.body}</span>
+                  <small>{notificationTypeLabel(notification.type)} · {formatNotificationTime(notification.receivedAt)}</small>
+                </span>
+                <ChevronRight size={18} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="nrd-notification-empty">
+            <Bell size={32} /><strong>Você está em dia</strong><span>Nenhuma notificação recebida neste dispositivo.</span>
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }
 
 function formatNotificationTime(value: number) {
