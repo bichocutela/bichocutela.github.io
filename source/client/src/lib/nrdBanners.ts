@@ -1,8 +1,15 @@
 import { isThemeBackgroundAvailable, normalizeIsoDate, THEME_KEYS, type ThemeBackground, type ThemeKey } from "./nrd";
 
 export const bannerFields = ["appearanceDefaultThemeBackgrounds", "appearanceThemeBackgrounds", "appearanceConsultationBackgrounds"] as const;
-export const bannerEndpoint = "https://firestore.googleapis.com/v1/projects/appcodigo-7f245/databases/(default)/documents/config/appSettings?" +
-  bannerFields.map(field => `mask.fieldPaths=${field}`).join("&");
+export const visibilityFields = ["pwaShowPromotions", "pwaShowPriceConsultation"] as const;
+export const publicSettingsDocument = "projects/appcodigo-7f245/databases/(default)/documents/config/appSettings";
+export function publicSettingsEndpoint(fields: readonly string[]) {
+  const query = new URLSearchParams(fields.map(field => ["mask.fieldPaths", field]));
+  return `https://firestore.googleapis.com/v1/${publicSettingsDocument}?${query}`;
+}
+export function bannerFieldsFor(theme: ThemeKey) {
+  return [`${bannerFields[0]}.${theme}`, `${bannerFields[1]}.${theme}`, bannerFields[2]];
+}
 
 export type Banner = ThemeBackground & { imageScale: number; imageOffsetX: number; imageOffsetY: number; imageStretchX: number; imageStretchY: number };
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -97,6 +104,23 @@ export function decodePublicBanners(payload: unknown) {
   return Object.fromEntries(bannerFields.map(field => [field, firestoreValue(fields[field])]));
 }
 
-export function bannerSnapshot(settings: Record<string, unknown>) {
-  return Object.fromEntries(bannerFields.map(field => [field, settings[field] ?? null]));
+export function decodePublicVisibility(payload: unknown) {
+  const fields = record(record(payload).fields);
+  return Object.fromEntries(visibilityFields.map(field => [field, firestoreValue(fields[field])]));
+}
+
+export function mergeThemeBanners(previous: ReturnType<typeof readBanners>, next: ReturnType<typeof readBanners>, theme: ThemeKey) {
+  const defaults = { ...previous.defaults };
+  if (next.defaults[theme]) defaults[theme] = next.defaults[theme];
+  else delete defaults[theme];
+  return { defaults, schedules: { ...previous.schedules, [theme]: next.schedules[theme] ?? [] }, consultation: next.consultation };
+}
+
+// Keep the existing cache format so desktop installations can reuse saved themes.
+export function bannerSnapshot(settings: ReturnType<typeof readBanners>) {
+  return {
+    appearanceDefaultThemeBackgrounds: settings.defaults,
+    appearanceThemeBackgrounds: settings.schedules,
+    appearanceConsultationBackgrounds: settings.consultation,
+  };
 }
