@@ -54,3 +54,25 @@ it("does not navigate notifications to untrusted external destinations", () => {
     ).url
   ).toBe("/");
 });
+
+it("shows the same product and code events without treating private events as public", () => {
+  expect(policy.content({ data: { type: "NEW_PRODUCT", title: "Produto adicionado", productCode: "00123" } }, {}, now)?.url)
+    .toBe("/?product=00123");
+  for (const type of ["CODE_CHANGED", "INFO_CHANGED", "NAME_CHANGED"]) {
+    expect(policy.content({ data: { type } }, {}, now)?.type).toBe(type);
+    expect(policy.content({ data: { type } }, { codeChanged: false }, now)).toBeNull();
+  }
+  for (const type of ["SCHEDULE_CHANGED", "NEW_MAIL_DOCUMENTS", "STORE_OFFER_ALERT", "UNKNOWN"]) {
+    expect(policy.content({ data: { type, title: "Privado" } }, {}, now)).toBeNull();
+  }
+  expect(policy.content({ data: { title: "Sem tipo" } }, {}, now)).toBeNull();
+});
+
+it("respects training and promotion opt-in preferences", () => {
+  const training = { data: { type: "NEW_TRAINING", trainingId: "intro" } };
+  expect(policy.content(training, {}, now)).toBeNull();
+  expect(policy.content(training, { trainingEnabled: true }, now)?.url).toBe("/?treinamento=intro");
+  const promotion = { data: { type: "PROMOTION_UPDATED" } };
+  expect(policy.content(promotion, {}, now)?.url).toBe("/?promocoes=1");
+  expect(policy.content(promotion, { promotionUpdated: false }, now)).toBeNull();
+});

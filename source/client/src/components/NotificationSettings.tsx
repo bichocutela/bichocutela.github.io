@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   defaultNotifications,
+  notificationDeliveryStatus,
   readNotificationPreferences,
   saveNotificationPreferences,
   type NotificationPreferences,
@@ -15,9 +16,23 @@ export default function NotificationSettings({
   const [prefs, setPrefs] =
       useState<NotificationPreferences>(defaultNotifications),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [delivery, setDelivery] = useState("");
   useEffect(() => {
-    void readNotificationPreferences().then(setPrefs);
+    let active = true;
+    const refresh = () => {
+      void notificationDeliveryStatus().then(status => { if (active) setDelivery(status); })
+        .catch(() => { if (active) setDelivery("Não foi possível consultar a inscrição neste navegador."); });
+    };
+    void readNotificationPreferences().then(saved => { if (active) setPrefs(saved); }).catch(() => undefined);
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("nrd-notification-registration", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("nrd-notification-registration", refresh);
+    };
   }, []);
   async function save() {
     setBusy(true);
@@ -33,6 +48,7 @@ export default function NotificationSettings({
         );
       setPrefs(await saveNotificationPreferences(prefs));
       setMessage("Preferências de notificação salvas.");
+      setDelivery(await notificationDeliveryStatus());
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -107,6 +123,7 @@ export default function NotificationSettings({
         O navegador precisa permitir as notificações. No iPhone, abra pela Tela
         de Início.
       </p>
+      {delivery && <p>{delivery}</p>}
       {message && <p role="status">{message}</p>}
       <button
         className="nrd-promo-primary"
