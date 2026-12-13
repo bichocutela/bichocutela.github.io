@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bannerDate, bannerSnapshot, bannerTransform, bannerUrls, decodePublicBanners, heroBanner, readBanners, scheduledBanner } from "./nrdBanners";
+import { bannerDate, bannerFieldsFor, bannerSnapshot, bannerTransform, bannerUrls, decodePublicBanners, decodePublicVisibility, heroBanner, mergeThemeBanners, publicSettingsEndpoint, readBanners, scheduledBanner } from "./nrdBanners";
 
 const row = (id: string, startDate: string, endDate = "") => ({
   id, url: `https://example.com/${id}.png`, startDate, endDate, isActive: true,
@@ -38,7 +38,7 @@ describe("fundos do Painel Mestre no PWA", () => {
       } } }] } },
     } });
     expect(fields).not.toHaveProperty("privateSetting");
-    expect(bannerSnapshot({ ...fields, privateSetting: true })).not.toHaveProperty("privateSetting");
+    expect(bannerSnapshot(readBanners(fields))).not.toHaveProperty("privateSetting");
     const active = scheduledBanner(readBanners(fields).consultation, "2026-12-08");
     expect(active?.id).toBe("dal");
     expect(bannerTransform(active!)).toContain("translate(10%, 0%) scale(2)");
@@ -51,4 +51,30 @@ describe("fundos do Painel Mestre no PWA", () => {
     expect(bannerUrls("https://lh3.googleusercontent.com/d/abc-01?v=2")).toEqual(["https://lh3.googleusercontent.com/d/abc-01?v=2"]);
     expect(bannerUrls("javascript:alert(1)")).toEqual([]);
   });
+});
+
+it("requests visibility separately from the selected theme and preserves explicit disabled switches", () => {
+  expect(new URL(publicSettingsEndpoint(bannerFieldsFor("green"))).searchParams.getAll("mask.fieldPaths")).toEqual([
+    "appearanceDefaultThemeBackgrounds.green", "appearanceThemeBackgrounds.green", "appearanceConsultationBackgrounds",
+  ]);
+  expect(decodePublicVisibility({ fields: {
+    pwaShowPromotions: { booleanValue: false }, pwaShowPriceConsultation: { booleanValue: true },
+    training: { booleanValue: true },
+  } })).toEqual({ pwaShowPromotions: false, pwaShowPriceConsultation: true });
+});
+
+it("refreshes only the selected theme and consultation without wiping cached other themes", () => {
+  const old = readBanners({
+    appearanceThemeBackgrounds: { green: [row("old-green", "2026-12-01")], red: [row("red", "2026-12-01")] },
+    appearanceDefaultThemeBackgrounds: { green: { url: "https://example.com/old.png" } },
+  });
+  const fresh = readBanners({
+    appearanceThemeBackgrounds: { green: [row("green", "2026-12-13", "2026-12-13")] },
+    appearanceConsultationBackgrounds: [row("prices", "2026-12-13")],
+  });
+  const merged = readBanners(bannerSnapshot(mergeThemeBanners(old, fresh, "green")));
+  expect(heroBanner(merged, "green", "2026-12-13")?.id).toBe("green");
+  expect(heroBanner(merged, "green", "2026-12-14")).toBeNull();
+  expect(heroBanner(merged, "red", "2026-12-13")?.id).toBe("red");
+  expect(scheduledBanner(merged.consultation, "2026-12-13")?.id).toBe("prices");
 });

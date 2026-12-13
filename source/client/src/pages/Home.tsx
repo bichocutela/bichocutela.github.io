@@ -196,7 +196,7 @@ export default function Home() {
   }, []);
 
   const effectiveTheme = preferences.theme;
-  const bannerState = useNrdBanners();
+  const bannerState = useNrdBanners(effectiveTheme);
   const activeBackground = heroBanner(bannerState.settings, effectiveTheme, bannerState.today);
   const remoteHeroImage = useBannerImage(activeBackground?.url);
   const heroImage = officialThemeBanners[effectiveTheme];
