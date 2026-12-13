@@ -15,7 +15,7 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 // Bump when the shell/service-worker contract changes so an old published
 // shell cannot mask the current PWA entry point after deployment.
-const CACHE_NAME = "nrd-codigos-shell-v16";
+const CACHE_NAME = "nrd-codigos-shell-v17";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -53,7 +53,8 @@ const readPreferences = async () => {
       request.onerror = () => reject(request.error);
     });
   } catch {
-    return defaultPreferences;
+    // Fail closed when local preferences could not be read.
+    return { ...defaultPreferences, enabled: false };
   }
 };
 
@@ -178,7 +179,9 @@ messaging.onBackgroundMessage(async (payload) => {
   const preferences = await readPreferences();
   const entry = globalThis.NrdNotificationPolicy.content(payload, preferences);
   if (!entry) return;
-  const saved = await saveNotificationHistory({ ...payload, __nrdEntry: entry }).catch(() => null);
+  // Storage failure must not hide a valid alert. The OS notification tag
+  // still collapses duplicates if the history could not be updated.
+  const saved = await saveNotificationHistory({ ...payload, __nrdEntry: entry }).catch(() => entry);
   if (!saved) return;
   await self.registration.showNotification(entry.title, {
     body: entry.body, tag: entry.id,
@@ -194,7 +197,7 @@ self.addEventListener("notificationclick", (event) => {
   const productCode = event.notification.data?.productCode;
   const target = event.notification.data?.url || (productCode ? `/?product=${encodeURIComponent(productCode)}` : "/");
   event.waitUntil(
-    markNotificationAsRead(event.notification.data?.notificationId).then(() => clients.matchAll({ type: "window", includeUncontrolled: true })).then((windows) => {
+    markNotificationAsRead(event.notification.data?.notificationId).catch(() => undefined).then(() => clients.matchAll({ type: "window", includeUncontrolled: true })).then((windows) => {
       const existing = windows.find((windowClient) => new URL(windowClient.url).origin === self.location.origin);
       if (existing) return existing.navigate(target).then(() => existing.focus());
       return clients.openWindow(target);

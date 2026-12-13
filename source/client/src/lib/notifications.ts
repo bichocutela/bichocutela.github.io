@@ -24,7 +24,23 @@ const contract = (globalThis as any).NrdNotificationPolicy as {
 };
 export const defaultNotifications = contract.defaults;
 export const notificationContent = contract.content;
-let current = { ...defaultNotifications };
+const DEVICE_TOKEN = "nrd-web-push-token";
+const REGISTERED_AT = "nrd-web-push-registered-at";
+const CHECK_INTERVAL = 12 * 60 * 60 * 1000;
+let queue: Promise<unknown> = Promise.resolve();
+
+function serial<T>(operation: () => Promise<T>): Promise<T> {
+  const next = queue.then(operation, operation);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+function timeout<T>(operation: Promise<T>, message: string, ms = 12000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(Error(message)), ms);
+    operation.then(resolve, reject).finally(() => clearTimeout(timer)).catch(() => undefined);
+  });
+}
 const env =
   (import.meta as ImportMeta & { env?: Record<string, string> }).env ?? {};
 const VAPID =
@@ -48,11 +64,10 @@ export async function readNotificationPreferences() {
       .objectStore("settings")
       .get("notifications");
     req.onsuccess = () => {
-      current = contract.normalize(req.result);
       database.close();
-      resolve(current);
+      resolve(contract.normalize(req.result));
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { database.close(); reject(req.error); };
   });
 }
 async function registration(
@@ -61,7 +76,11 @@ async function registration(
   preferences: NotificationPreferences
 ) {
   const { nrdAuth } = await import("./firebase");
-  const identity = await nrdAuth.currentUser?.getIdToken(false);
+  // Public notices are available to guests too. A stale Firebase login must
+  // not stop this installation from registering for public notices.
+  const identity = await nrdAuth.currentUser?.getIdToken(false).catch(() => undefined);
+  if (!env.VITE_SUPABASE_URL || !env.VITE_SUPABASE_ANON_KEY)
+    throw Error("O servidor de notificações não está configurado nesta versão.");
   const response = await fetch(
     `${env.VITE_SUPABASE_URL}/functions/v1/send-fcm`,
     {
@@ -76,72 +95,118 @@ async function registration(
       signal: AbortSignal.timeout(30000),
     }
   );
-  if (!response.ok)
-    throw Error(
-      "Não foi possível confirmar a inscrição. Confira a conexão e tente novamente."
-    );
+  const result = await response.json().catch(() => null);
+  const confirmed = action === "REGISTER_WEB_TOKEN" ? result?.registered : result?.unregistered;
+  if (!response.ok || result?.ok !== true || confirmed !== true)
+    throw Error("O servidor não confirmou a inscrição. Confira a conexão e tente novamente.");
 }
-export async function saveNotificationPreferences(
-  raw: NotificationPreferences
-) {
+function hasPushSupport() {
+  return "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+}
+
+async function pushWorker(): Promise<ServiceWorkerRegistration> {
+  const script = new URL("/firebase-messaging-sw.js", location.origin).href;
+  const r = await timeout(navigator.serviceWorker.register(script, {
+    scope: "/", updateViaCache: "none",
+  }), "Não foi possível iniciar as notificações neste navegador.");
+  if (r.active?.scriptURL === script && r.active.state === "activated") return r;
+  const waiting = r.installing ?? r.waiting;
+  if (!waiting) throw Error("O navegador não ativou o serviço de notificações. Reabra o NRD e tente novamente.");
+  await timeout(new Promise<void>((resolve, reject) => {
+    function changed() {
+      if (waiting?.state === "activated") { waiting.removeEventListener("statechange", changed); resolve(); }
+      else if (waiting?.state === "redundant") { waiting.removeEventListener("statechange", changed); reject(Error("O navegador não ativou o serviço de notificações.")); }
+    }
+    waiting.addEventListener("statechange", changed);
+    changed();
+  }), "O serviço de notificações demorou a iniciar. Reabra o NRD e tente novamente.");
+  if (r.active?.scriptURL !== script) throw Error("O serviço de notificações ainda está atualizando.");
+  return r;
+}
+
+async function registerDevice(prefs: NotificationPreferences) {
+  const { nrdAuth } = await import("./firebase");
+  const { isSupported, getMessaging, getToken } = await import("firebase/messaging");
+  if (!(await isSupported()))
+    throw Error("Notificações indisponíveis neste navegador. No iPhone, abra o PWA pela Tela de Início.");
+  const worker = await pushWorker();
+  const token = await timeout(getToken(getMessaging(nrdAuth.app), {
+    vapidKey: VAPID, serviceWorkerRegistration: worker,
+  }), "O navegador não confirmou a inscrição. Tente novamente.");
+  if (!token) throw Error("Não foi possível identificar este navegador.");
+  const old = localStorage.getItem(DEVICE_TOKEN);
+  await registration("REGISTER_WEB_TOKEN", token, prefs);
+  localStorage.setItem(DEVICE_TOKEN, token);
+  localStorage.setItem(REGISTERED_AT, String(Date.now()));
+  window.dispatchEvent(new Event("nrd-notification-registration"));
+  if (old && old !== token) void registration("UNREGISTER_WEB_TOKEN", old, prefs).catch(() => undefined);
+}
+
+async function writePreferences(next: NotificationPreferences) {
+  const database = await db();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction("settings", "readwrite");
+      tx.objectStore("settings").put(next, "notifications");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { database.close(); }
+  window.dispatchEvent(new Event("nrd-notification-preferences"));
+}
+
+export async function saveNotificationPreferences(raw: NotificationPreferences) {
   const next = contract.normalize(raw);
   if (next.enabled) {
-    if (!("Notification" in window) || !("serviceWorker" in navigator))
-      throw Error(
-        "Este navegador não oferece notificações. No iPhone, instale o PWA na Tela de Início."
-      );
-    if (
-      Notification.permission !== "granted" &&
-      (await Notification.requestPermission()) !== "granted"
-    )
-      throw Error(
-        "Permita as notificações nas configurações do navegador para receber os avisos."
-      );
-    await import("./firebase");
-    const { getApp } = await import("firebase/app");
-    const { isSupported, getMessaging, getToken } = await import(
-      "firebase/messaging"
-    );
-    if (!(await isSupported()))
-      throw Error(
-        "Notificações indisponíveis neste navegador. No iPhone, abra o PWA pela Tela de Início."
-      );
-    const worker = await navigator.serviceWorker.ready;
-    const token = await getToken(getMessaging(getApp()), {
-      vapidKey: VAPID,
-      serviceWorkerRegistration: worker,
-    });
-    if (!token) throw Error("Não foi possível identificar este dispositivo.");
-    await registration("REGISTER_WEB_TOKEN", token, next);
-    localStorage.setItem("nrd-web-push-token", token);
-  } else {
-    const token = localStorage.getItem("nrd-web-push-token");
-    if (token) {
-      await registration("UNREGISTER_WEB_TOKEN", token, next);
-      localStorage.removeItem("nrd-web-push-token");
-    }
+    if (!hasPushSupport())
+      throw Error("Este navegador não oferece notificações. No iPhone, instale o PWA na Tela de Início.");
+    if (Notification.permission !== "granted" && (await Notification.requestPermission()) !== "granted")
+      throw Error("Permita as notificações nas configurações do navegador para receber os avisos.");
   }
-  const database = await db();
-  await new Promise<void>((resolve, reject) => {
-    const tx = database.transaction("settings", "readwrite");
-    tx.objectStore("settings").put(next, "notifications");
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  return serial(async () => {
+    if (next.enabled) {
+      await registerDevice(next);
+      await writePreferences(next);
+    } else {
+      // Applies immediately on this device even if the network is down.
+      await writePreferences(next);
+      await removeOldRegistration(next).catch(() => undefined);
+    }
+    return next;
   });
-  database.close();
-  current = next;
-  navigator.serviceWorker?.controller?.postMessage({
-    type: "NRD_NOTIFICATION_PREFERENCES",
-    preferences: next,
-  });
-  window.dispatchEvent(new Event("nrd-notification-preferences"));
-  return next;
+}
+
+async function removeOldRegistration(prefs: NotificationPreferences) {
+  const token = localStorage.getItem(DEVICE_TOKEN);
+  if (!token) return;
+  await registration("UNREGISTER_WEB_TOKEN", token, prefs);
+  localStorage.removeItem(DEVICE_TOKEN);
+  localStorage.removeItem(REGISTERED_AT);
+}
+
+export function notificationRegistrationNeedsRefresh(
+  token: string | null, lastConfirmed: number, now = Date.now()
+) {
+  return !token || !Number.isFinite(lastConfirmed) ||
+    lastConfirmed <= 0 || lastConfirmed > now || now - lastConfirmed >= CHECK_INTERVAL;
+}
+
+export async function notificationDeliveryStatus() {
+  const prefs = await readNotificationPreferences();
+  if (!prefs.enabled) return "Desativadas neste dispositivo.";
+  if (!hasPushSupport()) return "Este navegador não oferece notificações.";
+  if (Notification.permission === "denied") return "Permissão bloqueada nas configurações do navegador.";
+  if (Notification.permission !== "granted") return "Toque em Salvar notificações para permitir os avisos.";
+  if (!localStorage.getItem(DEVICE_TOKEN) || !Number(localStorage.getItem(REGISTERED_AT)))
+    return "Inscrição ainda não confirmada. Toque em Salvar notificações para tentar novamente.";
+  return "Inscrição confirmada neste dispositivo.";
 }
 export async function receiveNotification(payload: any) {
   const prefs = await readNotificationPreferences();
   const content = contract.content(payload, prefs);
   if (!content) return;
-  const fresh = await recordNotification(content);
+  const fresh = await recordNotification(content).catch(() => true);
   if (
     fresh &&
     "Notification" in window &&
@@ -157,42 +222,58 @@ export async function receiveNotification(payload: any) {
   }
 }
 export function listenForegroundNotifications() {
-  let stop: (() => void) | undefined,
-    disposed = false,
-    connecting = false;
+  let stop: (() => void) | undefined, disposed = false, connecting = false, lastAttempt = 0;
   async function connect() {
-    if (
-      disposed ||
-      connecting ||
-      !("Notification" in window) ||
-      Notification.permission !== "granted" ||
-      !localStorage.getItem("nrd-web-push-token")
-    )
-      return;
+    if (disposed || connecting || !hasPushSupport()) return;
     connecting = true;
     try {
-      await import("./firebase");
-      const { getApp } = await import("firebase/app");
-      const { isSupported, getMessaging, onMessage } = await import(
-        "firebase/messaging"
-      );
+      const prefs = await readNotificationPreferences();
+      if (!prefs.enabled || Notification.permission !== "granted") {
+        stop?.();
+        stop = undefined;
+        if (!prefs.enabled && navigator.onLine) {
+          await serial(async () => {
+            const saved = await readNotificationPreferences();
+            if (!saved.enabled) await removeOldRegistration(saved);
+          }).catch(() => undefined);
+        }
+        return;
+      }
+      // Consent was granted in the browser. Restore missing/expired
+      // subscriptions without asking again or switching any category on.
+      if (navigator.onLine && Date.now() - lastAttempt > 60000 &&
+          notificationRegistrationNeedsRefresh(localStorage.getItem(DEVICE_TOKEN), Number(localStorage.getItem(REGISTERED_AT)))) {
+        lastAttempt = Date.now();
+        await serial(async () => {
+          const saved = await readNotificationPreferences();
+          if (!disposed && saved.enabled && Notification.permission === "granted" &&
+              notificationRegistrationNeedsRefresh(localStorage.getItem(DEVICE_TOKEN), Number(localStorage.getItem(REGISTERED_AT)))) {
+            await registerDevice(saved);
+          }
+        }).catch(() => undefined);
+      }
+      if (disposed || stop || !localStorage.getItem(DEVICE_TOKEN)) return;
+      const { nrdAuth } = await import("./firebase");
+      const { isSupported, getMessaging, onMessage } = await import("firebase/messaging");
       if (disposed || !(await isSupported())) return;
-      stop?.();
-      stop = onMessage(getMessaging(getApp()), payload => {
+      stop = onMessage(getMessaging(nrdAuth.app), payload => {
         void receiveNotification(payload).catch(() => undefined);
       });
-    } finally {
-      connecting = false;
-    }
+    } finally { connecting = false; }
   }
-  const update = () => {
-    void connect().catch(() => undefined);
-  };
+  const update = () => { void connect().catch(() => undefined); };
+  const visible = () => { if (document.visibilityState === "visible") update(); };
   update();
   window.addEventListener("nrd-notification-preferences", update);
+  window.addEventListener("online", update);
+  window.addEventListener("focus", update);
+  document.addEventListener("visibilitychange", visible);
   return () => {
     disposed = true;
     stop?.();
     window.removeEventListener("nrd-notification-preferences", update);
+    window.removeEventListener("online", update);
+    window.removeEventListener("focus", update);
+    document.removeEventListener("visibilitychange", visible);
   };
 }

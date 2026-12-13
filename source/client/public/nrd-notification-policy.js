@@ -3,9 +3,9 @@
  const defaults={enabled:true,productAdded:true,codeChanged:true,suggestionFixed:true,appUpdate:true,promotionUpdated:true,trainingEnabled:false,encarteMode:'OFF'};
  function normalize(raw){const result={...defaults};for(const key of Object.keys(defaults))if(typeof defaults[key]==='boolean'&&typeof raw?.[key]==='boolean')result[key]=raw[key];if(['OFF','SIMPLE','DETAILED'].includes(raw?.encarteMode))result.encarteMode=raw.encarteMode;return result;}
  function content(payload,raw,now=Date.now()){
-  const prefs=normalize(raw),data=payload?.data||{},type=data.type||'NEW_PRODUCT';if(!prefs.enabled)return null;
-  const flag={NEW_PRODUCT:'productAdded',CODE_CHANGED:'codeChanged',SUGGESTION_FIXED:'suggestionFixed',APP_UPDATE:'appUpdate',PROMOTIONS_UPDATED:'promotionUpdated',PROMOTION_UPDATED:'promotionUpdated',NEW_TRAINING:'trainingEnabled'}[type];
-  if(flag&&!prefs[flag])return null;
+  const prefs=normalize(raw),data=payload?.data||{},type=data.type;if(!prefs.enabled||typeof type!=='string')return null;
+  const flag={NEW_PRODUCT:'productAdded',CODE_CHANGED:'codeChanged',INFO_CHANGED:'codeChanged',NAME_CHANGED:'codeChanged',SUGGESTION_FIXED:'suggestionFixed',APP_UPDATE:'appUpdate',PROMOTIONS_UPDATED:'promotionUpdated',PROMOTION_UPDATED:'promotionUpdated',NEW_TRAINING:'trainingEnabled'}[type];
+  if(type!=='NEW_ENCARTE'&&(!flag||!prefs[flag]))return null;
   let title=payload.notification?.title||data.title||'NRD Códigos',body=payload.notification?.body||data.body||'Há uma atualização no catálogo.';
   let url=data.url|| (data.productCode?'/?product='+encodeURIComponent(data.productCode):'/');
   let id=payload.messageId||payload.fcmMessageId||[type,data.productCode||'',title,body].join('|');
