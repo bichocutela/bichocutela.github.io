@@ -537,7 +537,7 @@ function NotificationsModal({ notifications, onOpen, onReadAll, onClose }: { not
         <details className="nrd-notification-preferences">
           <summary>
             <SlidersHorizontal size={18} aria-hidden="true" />
-            <span>Escolher quais avisos receber</span>
+            <span>Escolher Notificações</span>
             <ChevronDown size={18} aria-hidden="true" />
           </summary>
           <div className="nrd-notification-preferences-body"><NotificationSettings /></div>
