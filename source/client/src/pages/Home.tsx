@@ -69,6 +69,7 @@ const officialThemeBanners: Record<ThemeKey, string> = {
   green: "/manus-storage/nrd-banner-green-enhanced_253c061f.png",
   blue: "/manus-storage/nrd-banner-blue-full-hands_b3eb3b5d.png",
   glass: "/manus-storage/nrd-banner-multicolor-original_62abf744.jpg",
+  expressive: "",
 };
 
 const themeOptions: { key: ThemeKey; label: string; color: string }[] = [
@@ -79,10 +80,12 @@ const themeOptions: { key: ThemeKey; label: string; color: string }[] = [
   { key: "green", label: "Verde", color: "#23834A" },
   { key: "blue", label: "Azul", color: "#1F6BB5" },
   { key: "glass", label: "Glass Soft", color: "#6F8794" },
+  { key: "expressive", label: "Glass Expressivo", color: "#6254AE" },
 ];
 
 type LocalPreferences = {
   theme: ThemeKey;
+  themeChosen?: boolean;
   mode: "system" | "light" | "dark";
   fontScale: "small" | "default" | "large";
 };
@@ -131,6 +134,7 @@ function formatTime(value?: number) {
 export default function Home() {
   const categoryStripRef = useRef<HTMLDivElement>(null);
   const pwa = usePwaVisibility();
+  const [, goTo] = useLocation();
   const { products, settings, categories, catalogReady, error } = useNrdCatalog();
   const [preferences, setPreferences] = useStoredState<LocalPreferences>("nrd-pwa-preferences-v2", initialPreferences);
   const [favorites, setFavorites] = useStoredState<string[]>("nrd-pwa-favorites", []);
@@ -195,7 +199,15 @@ export default function Home() {
     };
   }, []);
 
-  const effectiveTheme = preferences.theme;
+  const [isDesktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setDesktop(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const followsMaster = isDesktop && !preferences.themeChosen && preferences.theme === "multicolor";
+  const effectiveTheme = followsMaster ? pwa.remoteTheme ?? preferences.theme : preferences.theme;
   const bannerState = useNrdBanners(effectiveTheme);
   const activeBackground = heroBanner(bannerState.settings, effectiveTheme, bannerState.today);
   const remoteHeroImage = useBannerImage(activeBackground?.url);
@@ -324,7 +336,7 @@ export default function Home() {
 
   return (
     <main className="nrd-app" style={pageStyle}>
-      <header className="nrd-hero" aria-label={`Banner do tema ${effectiveTheme}`}>
+      <header className={`nrd-hero${remoteHeroImage ? " nrd-hero--remote" : ""}`} aria-label={`Banner do tema ${effectiveTheme}`}>
         {activeBackground && remoteHeroImage && <img className="nrd-hero__remote-image" src={remoteHeroImage} referrerPolicy="no-referrer" alt="" style={{ transform: bannerTransform(activeBackground) }} />}
         <div className="nrd-hero__content">
           <button className="nrd-icon-button" onClick={() => setDrawerOpen(true)} aria-label="Abrir menu">
@@ -350,7 +362,8 @@ export default function Home() {
         <button className="nrd-search-action" type="button" onClick={() => document.querySelector<HTMLInputElement>(".nrd-search-field input")?.focus()}>
           <Search size={19} /> Pesquisar
         </button>
-        <p><Sparkles size={15} /> {catalogReady ? `${products.length.toLocaleString("pt-BR")} produtos disponíveis` : "Atualizando catálogo compartilhado"}</p>
+        {(!pwa.priceKnown || pwa.priceConsultation) && <a className="nrd-desktop-price-link" href="/consultar-produtos" onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); goTo("/consultar-produtos"); } }}><Search size={16} /> Consultar Preços</a>}
+        <p><Sparkles size={15} /> {error && !products.length ? "Catálogo indisponível no momento" : catalogReady ? `${products.length.toLocaleString("pt-BR")} produtos disponíveis` : "Atualizando catálogo compartilhado"}</p>
       </section>
 
       <section className="nrd-content">
@@ -365,7 +378,7 @@ export default function Home() {
         ) : (
           <>
             {settings.showCategories && <section aria-labelledby="categories-title" className="nrd-section">
-              <SectionHeading eyebrow="Catálogo oficial" title="Encontre sem perder tempo" trailing={`${products.length.toLocaleString("pt-BR")} itens`} />
+              <SectionHeading eyebrow="Catálogo oficial" title="Encontre sem perder tempo" trailing={catalogReady && (!error || products.length > 0) ? `${products.length.toLocaleString("pt-BR")} itens` : undefined} />
               <div
                 ref={categoryStripRef}
                 className="nrd-category-strip"
@@ -495,7 +508,7 @@ function NavigationDrawer({ categories, onClose, onOpenCategory, onOpenPromotion
   const pwa = usePwaVisibility();
   const launcherIcon = useLauncherIcon();
   const [, navigate] = useLocation();
-  return <div className="nrd-overlay" role="presentation" onMouseDown={onClose}><aside className="nrd-drawer" role="dialog" aria-label="Navegação" onMouseDown={(event) => event.stopPropagation()}><header><img src={launcherIconAssets[launcherIcon]} alt="NRD Códigos" /><button onClick={onClose} aria-label="Fechar menu"><X /></button></header><p className="nrd-drawer-eyebrow">Navegação</p><button className="nrd-drawer-link" onClick={onClose}><Monitor size={17} /> Início</button>{showTraining && <button className="nrd-drawer-link" onClick={onOpenTraining}><GraduationCap size={17}/> Treinamento<ChevronRight size={15}/></button>}{publishedPages.map(page=><button key={`page-${page.id}`} className="nrd-drawer-link" onClick={()=>onOpenPage(page.id)}><BookOpen size={17}/>{page.title}<ChevronRight size={15}/></button>)}{categories.map((category) => <button key={category.id} className="nrd-drawer-link" onClick={() => onOpenCategory(category.name)}><span className="nrd-drawer-dot" />{category.name}<ChevronRight size={15} /></button>)}<div className="nrd-drawer-divider" />{pwa.promotions && <button className="nrd-drawer-link" onClick={onOpenPromotions}><Tags size={17} /> Promoções<ChevronRight size={15} /></button>}{pwa.priceConsultation && <button className="nrd-drawer-link" onClick={() => { onClose(); navigate("/consultar-produtos"); }}><Search size={17} /> Consultar Preços<ChevronRight size={15} /></button>}<button className="nrd-drawer-link" onClick={onOpenEncartes}><BookOpen size={17}/> Encartes<ChevronRight size={15}/></button><button className="nrd-drawer-link" onClick={onOpenSettings}><Settings2 size={17} /> Configurações</button><button className="nrd-drawer-link" onClick={onOpenStores}><MapPin size={17} /> Nossas Lojas<ChevronRight size={15} /></button><button className="nrd-drawer-link nrd-drawer-link--install" onClick={onInstallIphone}><Apple size={17} /> Instalar via iPhone<ChevronRight size={15} /></button><button className="nrd-drawer-link nrd-drawer-link--install" onClick={onInstallAndroid}><Smartphone size={17} /> Instalar via Android<ChevronRight size={15} /></button></aside></div>;
+  return <div className="nrd-overlay" role="presentation" onMouseDown={onClose}><aside className="nrd-drawer" role="dialog" aria-label="Navegação" onMouseDown={(event) => event.stopPropagation()}><header><img src={launcherIconAssets[launcherIcon]} alt="NRD Códigos" /><button onClick={onClose} aria-label="Fechar menu"><X /></button></header><p className="nrd-drawer-eyebrow">Navegação</p><button className="nrd-drawer-link" onClick={onClose}><Monitor size={17} /> Início</button>{showTraining && <button className="nrd-drawer-link" onClick={onOpenTraining}><GraduationCap size={17}/> Treinamento<ChevronRight size={15}/></button>}{publishedPages.map(page=><button key={`page-${page.id}`} className="nrd-drawer-link" onClick={()=>onOpenPage(page.id)}><BookOpen size={17}/>{page.title}<ChevronRight size={15}/></button>)}{categories.map((category) => <button key={category.id} className="nrd-drawer-link" onClick={() => onOpenCategory(category.name)}><span className="nrd-drawer-dot" />{category.name}<ChevronRight size={15} /></button>)}<div className="nrd-drawer-divider" />{pwa.promotions && <button className="nrd-drawer-link" onClick={onOpenPromotions}><Tags size={17} /> Promoções<ChevronRight size={15} /></button>}{(pwa.priceConsultation || !pwa.priceKnown) && <button className="nrd-drawer-link" onClick={() => { onClose(); navigate("/consultar-produtos"); }}><Search size={17} /> Consultar Preços<ChevronRight size={15} /></button>}<button className="nrd-drawer-link" onClick={onOpenEncartes}><BookOpen size={17}/> Encartes<ChevronRight size={15}/></button><button className="nrd-drawer-link" onClick={onOpenSettings}><Settings2 size={17} /> Configurações</button><button className="nrd-drawer-link" onClick={onOpenStores}><MapPin size={17} /> Nossas Lojas<ChevronRight size={15} /></button><button className="nrd-drawer-link nrd-drawer-link--install" onClick={onInstallIphone}><Apple size={17} /> Instalar via iPhone<ChevronRight size={15} /></button><button className="nrd-drawer-link nrd-drawer-link--install" onClick={onInstallAndroid}><Smartphone size={17} /> Instalar via Android<ChevronRight size={15} /></button></aside></div>;
 }
 
 function ProductModal({ title, products, favorites, onClose, onOpen, onFavorite }: { title: string; products: Product[]; favorites: string[]; onClose: () => void; onOpen: (product: Product) => void; onFavorite: (code: string) => void }) {
@@ -507,7 +520,7 @@ function ProductDetail({ product, favorite, onClose, onFavorite }: { product: Pr
 }
 
 function PreferencesModal({ preferences, onChange, onClose }: { preferences: LocalPreferences; onChange: (value: LocalPreferences) => void; onClose: () => void }) {
-  return <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="nrd-modal nrd-modal--preferences" role="dialog" aria-modal="true" aria-label="Configurações" onMouseDown={(event) => event.stopPropagation()}><header><div><p>Preferências deste dispositivo</p><h2>Configurações</h2></div><button onClick={onClose} aria-label="Fechar"><X /></button></header><div className="nrd-preference-block"><p className="nrd-setting-title">Modo de aparência</p><div className="nrd-choice-row">{(["system", "light", "dark"] as const).map((mode) => <button key={mode} className={preferences.mode === mode ? "is-selected" : ""} onClick={() => onChange({ ...preferences, mode })}>{mode === "system" ? "Sistema" : mode === "light" ? "Claro" : "Escuro"}{preferences.mode === mode && <Check size={15} />}</button>)}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tema do aplicativo</p><small className="nrd-local-theme-note">O tema é uma preferência deste dispositivo. O fundo publicado pelo Mestre será aplicado automaticamente ao tema escolhido.</small><div className="nrd-theme-options">{themeOptions.map((theme) => <button key={theme.key} aria-label={`Tema ${theme.label}`} title={theme.label} className={preferences.theme === theme.key ? "is-selected" : ""} onClick={() => onChange({ ...preferences, theme: theme.key })} style={{ "--swatch": theme.color } as React.CSSProperties}><span />{preferences.theme === theme.key && <Check size={13} />}</button>)}</div><div className="nrd-theme-label">{themeOptions.find((item) => item.key === preferences.theme)?.label}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tamanho das letras</p><div className="nrd-choice-row">{(["small", "default", "large"] as const).map((scale) => <button key={scale} className={preferences.fontScale === scale ? "is-selected" : ""} onClick={() => onChange({ ...preferences, fontScale: scale })}>{scale === "small" ? "Pequeno" : scale === "default" ? "Padrão" : "Grande"}{preferences.fontScale === scale && <Check size={15} />}</button>)}</div></div></section></div>;
+  return <div className="nrd-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="nrd-modal nrd-modal--preferences" role="dialog" aria-modal="true" aria-label="Configurações" onMouseDown={(event) => event.stopPropagation()}><header><div><p>Preferências deste dispositivo</p><h2>Configurações</h2></div><button onClick={onClose} aria-label="Fechar"><X /></button></header><div className="nrd-preference-block"><p className="nrd-setting-title">Modo de aparência</p><div className="nrd-choice-row">{(["system", "light", "dark"] as const).map((mode) => <button key={mode} className={preferences.mode === mode ? "is-selected" : ""} onClick={() => onChange({ ...preferences, mode })}>{mode === "system" ? "Sistema" : mode === "light" ? "Claro" : "Escuro"}{preferences.mode === mode && <Check size={15} />}</button>)}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tema do aplicativo</p><small className="nrd-local-theme-note">No computador, o tema acompanha o Painel Mestre até você escolher outro.</small><div className="nrd-theme-options">{themeOptions.map((theme) => <button key={theme.key} aria-label={`Tema ${theme.label}`} title={theme.label} className={preferences.theme === theme.key ? "is-selected" : ""} onClick={() => onChange({ ...preferences, theme: theme.key, themeChosen: true })} style={{ "--swatch": theme.color } as React.CSSProperties}><span />{preferences.theme === theme.key && <Check size={13} />}</button>)}</div><button className="nrd-theme-reset" onClick={() => onChange({ ...preferences, theme: "multicolor", themeChosen: false })}>Usar tema padrão</button><div className="nrd-theme-label">{themeOptions.find((item) => item.key === preferences.theme)?.label}</div></div><div className="nrd-preference-block"><p className="nrd-setting-title">Tamanho das letras</p><div className="nrd-choice-row">{(["small", "default", "large"] as const).map((scale) => <button key={scale} className={preferences.fontScale === scale ? "is-selected" : ""} onClick={() => onChange({ ...preferences, fontScale: scale })}>{scale === "small" ? "Pequeno" : scale === "default" ? "Padrão" : "Grande"}{preferences.fontScale === scale && <Check size={15} />}</button>)}</div></div></section></div>;
 }
 
 function InstallModal({ onInstall, onClose }: { onInstall: () => void; onClose: () => void }) {

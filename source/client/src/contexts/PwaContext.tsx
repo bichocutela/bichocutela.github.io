@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { bannerDate, bannerFieldsFor, bannerSnapshot, decodePublicBanners, decodePublicVisibility, mergeThemeBanners, publicSettingsDocument, publicSettingsEndpoint, readBanners, visibilityFields } from "@/lib/nrdBanners";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { appearanceThemeField, bannerDate, bannerFieldsFor, bannerSnapshot, decodePublicBanners, decodePublicVisibility, mergeThemeBanners, publicSettingsDocument, publicSettingsEndpoint, readBanners, visibilityFields } from "@/lib/nrdBanners";
 import { THEME_KEYS, type ThemeKey } from "@/lib/nrd";
 import { pwaVisibilityFromRemote, type PwaVisibility } from "@/lib/pwaVisibility";
 
@@ -7,7 +7,8 @@ import { defaultLauncherSettings, readLauncherSettings, resolveLauncherIcon, typ
 
 const LauncherIconContext = createContext<LauncherIcon>(resolveLauncherIcon(defaultLauncherSettings));
 const DEFAULT = pwaVisibilityFromRemote({});
-const PwaContext = createContext<PwaVisibility>(DEFAULT);
+const PwaContext = createContext<PwaVisibility & { priceKnown: boolean; remoteTheme?: ThemeKey }>({ ...DEFAULT, priceKnown: false });
+export const retryPublicSettings = () => window.dispatchEvent(new Event("nrd-public-settings-retry"));
 const BANNER_CACHE_KEY = "nrd-pwa-public-banners-v1";
 function cachedBanners() {
   try { return readBanners(JSON.parse(localStorage.getItem(BANNER_CACHE_KEY) ?? "{}")); }
@@ -34,6 +35,19 @@ function cachedTheme(): ThemeKey {
 }
 export function PwaProvider({ children }: { children: ReactNode }) {
   const [visibility, setVisibility] = useState(DEFAULT);
+  const [priceKnown, setPriceKnown] = useState(false);
+  const [remoteTheme, setRemoteTheme] = useState<ThemeKey>();
+  const applySettings = useCallback((raw: Record<string, unknown>, authoritative: boolean) => {
+    const incoming = pwaVisibilityFromRemote(raw);
+    setVisibility(previous => ({
+      priceConsultation: authoritative || typeof raw.pwaShowPriceConsultation === "boolean" ? incoming.priceConsultation : previous.priceConsultation,
+      promotions: authoritative || typeof raw.pwaShowPromotions === "boolean" ? incoming.promotions : previous.promotions,
+    }));
+    if (authoritative || typeof raw.pwaShowPriceConsultation === "boolean") setPriceKnown(true);
+    const theme = raw.appearanceTheme as ThemeKey;
+    if (THEME_KEYS.includes(theme)) setRemoteTheme(theme);
+    else if (authoritative) setRemoteTheme(undefined);
+  }, []);
   const [launcherSettings, setLauncherSettings] = useState(defaultLauncherSettings);
   const [banners, setBanners] = useState(cachedBanners);
   const [now, setNow] = useState(() => new Date());
@@ -65,58 +79,26 @@ export function PwaProvider({ children }: { children: ReactNode }) {
         const settings = snapshot.data() ?? {};
         liveAt.current = Date.now();
         saveBanners(readBanners(settings));
-        setVisibility(pwaVisibilityFromRemote(settings));
+        applySettings(settings, true);
         const launcher = readLauncherSettings(settings);
         if (launcher) setLauncherSettings(current => launcher.revision >= current.revision ? launcher : current);
       }, () => {
         liveAt.current = 0;
-        window.dispatchEvent(new Event("nrd-public-settings-retry"));
+        retryPublicSettings();
       });
     }).catch(() => { /* REST fallback runs independently */ });
     return () => { disposed = true; stop?.(); };
-  }, [saveBanners]);
+  }, [applySettings, saveBanners]);
 
-  useEffect(() => {
-    let disposed = false;
-    let lastAttempt = -Infinity;
-    let pending: AbortController[] = [];
-    async function recover(force = false) {
-      if (disposed || pending.length || (!force && document.visibilityState === "hidden")) return;
-      const startedAt = Date.now();
-      if (startedAt - liveAt.current < 60_000 || startedAt - lastAttempt < 10_000) return;
-      lastAttempt = startedAt;
-      const flags = new AbortController(), images = new AbortController();
-      pending = [flags, images];
-      const usable = () => !disposed && liveAt.current < startedAt;
-      // Button visibility must not wait for the larger banner schedule.
-      await Promise.allSettled([
-        fetchPublicSettings(visibilityFields, flags, 12_000).then(data => {
-          if (data && usable()) setVisibility(pwaVisibilityFromRemote(decodePublicVisibility(data)));
-        }),
-        fetchPublicSettings(bannerFieldsFor(theme), images, 18_000).then(data => {
-          if (data && usable()) saveBanners(readBanners(decodePublicBanners(data)), theme);
-        }),
-      ]);
-      pending = [];
-    }
-    void recover(true);
-    const retry = window.setInterval(() => { void recover(); }, 60_000);
-    const restore = () => { void recover(); };
-    window.addEventListener("online", restore);
-    window.addEventListener("focus", restore);
-    window.addEventListener("nrd-public-settings-retry", restore);
-    document.addEventListener("visibilitychange", restore);
-    return () => {
-      disposed = true;
-      pending.forEach(request => request.abort());
-      window.clearInterval(retry);
-      window.removeEventListener("online", restore);
-      window.removeEventListener("focus", restore);
-      window.removeEventListener("nrd-public-settings-retry", restore);
-      document.removeEventListener("visibilitychange", restore);
-    };
-  }, [theme, saveBanners]);
-  return <PwaContext.Provider value={visibility}>
+  // Menu settings must survive a theme change while the large schedule is loading.
+  usePublicSettingsFallback(
+    flagsMask, liveAt, useCallback(data => applySettings(decodePublicVisibility(data), false), [applySettings]), 15_000,
+  );
+  const imageFields = useMemo(() => bannerFieldsFor(theme), [theme]);
+  usePublicSettingsFallback(
+    imageFields, liveAt, useCallback(data => saveBanners(readBanners(decodePublicBanners(data)), theme), [saveBanners, theme]), 22_000,
+  );
+  return <PwaContext.Provider value={{ ...visibility, priceKnown, remoteTheme }}>
     <LauncherIconContext.Provider value={resolveLauncherIcon(launcherSettings, now)}>
       <BannerContext.Provider value={{ settings: banners, today: bannerDate(now), selectTheme }}>{children}</BannerContext.Provider>
     </LauncherIconContext.Provider>
@@ -128,4 +110,41 @@ export function useNrdBanners(theme?: ThemeKey) {
   const { settings, today, selectTheme } = useContext(BannerContext);
   useEffect(() => { if (theme) selectTheme(theme); }, [theme, selectTheme]);
   return { settings, today };
+}
+
+const flagsMask = [...visibilityFields, appearanceThemeField];
+function usePublicSettingsFallback(fields: readonly string[], liveAt: { current: number }, apply: (data: unknown) => void, timeoutMs: number) {
+  useEffect(() => {
+    let disposed = false;
+    let pending: AbortController | undefined;
+    let lastAttempt = -Infinity;
+    async function load(force = false) {
+      const startedAt = Date.now();
+      if (disposed || pending || (!force && document.visibilityState === "hidden")) return;
+      if (!force && (startedAt - liveAt.current < 60_000 || startedAt - lastAttempt < 5_000)) return;
+      lastAttempt = startedAt;
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const data = await fetchPublicSettings(fields, controller, timeoutMs);
+        if (!disposed && data && liveAt.current < startedAt) apply(data);
+      } catch { /* A failed request is not an instruction to turn off the menu. */ }
+      finally { pending = undefined; }
+    }
+    if (Date.now() - liveAt.current >= 60_000) void load(true);
+    const timer = window.setInterval(() => void load(), 30_000);
+    const retry = () => { void load(true); };
+    const foreground = () => { void load(); };
+    window.addEventListener("online", retry);
+    window.addEventListener("focus", foreground);
+    window.addEventListener("nrd-public-settings-retry", retry);
+    document.addEventListener("visibilitychange", foreground);
+    return () => {
+      disposed = true; pending?.abort(); window.clearInterval(timer);
+      window.removeEventListener("online", retry);
+      window.removeEventListener("focus", foreground);
+      window.removeEventListener("nrd-public-settings-retry", retry);
+      document.removeEventListener("visibilitychange", foreground);
+    };
+  }, [fields, liveAt, apply, timeoutMs]);
 }

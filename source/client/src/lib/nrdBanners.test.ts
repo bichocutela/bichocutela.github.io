@@ -78,3 +78,13 @@ it("refreshes only the selected theme and consultation without wiping cached oth
   expect(heroBanner(merged, "red", "2026-12-13")?.id).toBe("red");
   expect(scheduledBanner(merged.consultation, "2026-12-13")?.id).toBe("prices");
 });
+
+it("keeps Expressivo distinct from Glass Soft and a missing price flag distinct from false", () => {
+  const config = readBanners({appearanceDefaultThemeBackgrounds: {
+    expressive: {url:"https://example.com/expressive.webp"}, glass: {url:"https://example.com/soft.webp"},
+  }});
+  expect(heroBanner(config, "expressive", "2026-12-14")?.url).toContain("expressive.webp");
+  expect(heroBanner(config, "glass", "2026-12-14")?.url).toContain("soft.webp");
+  expect(decodePublicVisibility({fields:{appearanceTheme:{stringValue:"expressive"}}})).toEqual({appearanceTheme:"expressive"});
+  expect(decodePublicVisibility({fields:{pwaShowPriceConsultation:{booleanValue:false}}})).toEqual({pwaShowPriceConsultation:false});
+});

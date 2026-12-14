@@ -1,6 +1,7 @@
 import { isThemeBackgroundAvailable, normalizeIsoDate, THEME_KEYS, type ThemeBackground, type ThemeKey } from "./nrd";
 
 export const bannerFields = ["appearanceDefaultThemeBackgrounds", "appearanceThemeBackgrounds", "appearanceConsultationBackgrounds"] as const;
+export const appearanceThemeField = "appearanceTheme";
 export const visibilityFields = ["pwaShowPromotions", "pwaShowPriceConsultation"] as const;
 export const publicSettingsDocument = "projects/appcodigo-7f245/databases/(default)/documents/config/appSettings";
 export function publicSettingsEndpoint(fields: readonly string[]) {
@@ -86,7 +87,7 @@ export function bannerTransform(item: Banner) {
   return `translate(${item.imageOffsetX * 50}%, ${item.imageOffsetY * 50}%) scale(${item.imageScale}) scaleX(${item.imageStretchX}) scaleY(${item.imageStretchY})`;
 }
 
-function firestoreValue(value: unknown): unknown {
+export function firestoreValue(value: unknown): unknown {
   const item = record(value);
   if ("stringValue" in item) return item.stringValue;
   if ("booleanValue" in item) return item.booleanValue;
@@ -106,7 +107,7 @@ export function decodePublicBanners(payload: unknown) {
 
 export function decodePublicVisibility(payload: unknown) {
   const fields = record(record(payload).fields);
-  return Object.fromEntries(visibilityFields.map(field => [field, firestoreValue(fields[field])]));
+  return Object.fromEntries([...visibilityFields, appearanceThemeField].flatMap(field => field in fields ? [[field, firestoreValue(fields[field])]] : []));
 }
 
 export function mergeThemeBanners(previous: ReturnType<typeof readBanners>, next: ReturnType<typeof readBanners>, theme: ThemeKey) {
