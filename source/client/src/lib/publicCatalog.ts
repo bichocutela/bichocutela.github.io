@@ -24,7 +24,7 @@ export async function fetchPublicCatalog(signal: AbortSignal): Promise<Product[]
       const product = productFromRemote(id, raw);
       if (product) products.set(id, product);
     }
-    if (!data.nextPageToken) return [...products.values()];
+    if (!data.nextPageToken) return Array.from(products.values());
     if (pageTokens.has(data.nextPageToken)) break;
     token = data.nextPageToken;
     pageTokens.add(token);
