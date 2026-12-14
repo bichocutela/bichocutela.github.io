@@ -1,4 +1,4 @@
-export const THEME_KEYS = ["multicolor", "red", "gold", "green", "blue", "orange", "glass"] as const;
+export const THEME_KEYS = ["multicolor", "red", "gold", "green", "blue", "orange", "glass", "expressive"] as const;
 
 export type ThemeKey = (typeof THEME_KEYS)[number];
 export type RemoteThemeKey = ThemeKey;

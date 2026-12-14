@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fetchPublicCatalog } from "@/lib/publicCatalog";
 import {
   categoriesFromRemote,
   DEFAULT_CATEGORIES,
@@ -80,6 +81,7 @@ export function useNrdCatalog() {
   useEffect(() => {
     let disposed = false;
     let catalogRequestInFlight = false;
+    let activeCatalogRequest: AbortController | undefined;
     let lastCatalogRefresh = 0;
     let backgroundRefreshTimer: number | null = null;
     let remoteStartTimer: number | null = null;
@@ -108,7 +110,7 @@ export function useNrdCatalog() {
         ]);
         if (disposed) return;
 
-        const { collection, doc, getDocs, onSnapshot } = firestoreModule;
+        const { collection, doc, getDocsFromServer, onSnapshot } = firestoreModule;
         const { nrdDb } = databaseModule;
 
         const refreshCatalog = async (force = false) => {
@@ -118,18 +120,33 @@ export function useNrdCatalog() {
           if (!force && now - lastCatalogRefresh < CATALOG_REFRESH_COOLDOWN_MS) return;
 
           catalogRequestInFlight = true;
+          lastCatalogRefresh = now;
+          const abort = new AbortController();
+          activeCatalogRequest = abort;
+          let startRest: number | undefined;
+          let rejectDeadline: number | undefined;
           try {
-            const snapshot = await getDocs(collection(nrdDb, "products"));
+            const direct = getDocsFromServer(collection(nrdDb, "products")).then(snapshot =>
+              snapshot.docs.flatMap(entry => {
+                const product = productFromRemote(entry.id, entry.data());
+                return product ? [product] : [];
+              }));
+            const reserve = new Promise<Product[]>((resolve, reject) => {
+              let started = false;
+              const fetchCatalog = () => {
+                if (started || abort.signal.aborted) return;
+                started = true;
+                void fetchPublicCatalog(abort.signal).then(resolve, reject);
+              };
+              startRest = window.setTimeout(fetchCatalog, 3_500);
+              void direct.catch(() => { window.clearTimeout(startRest); fetchCatalog(); });
+            });
+            const deadline = new Promise<never>((_, reject) => {
+              rejectDeadline = window.setTimeout(() => reject(Error("A consulta ao catálogo demorou demais")), 35_000);
+            });
+            const nextProducts = await Promise.race([Promise.any([direct, reserve]), deadline]);
             if (disposed) return;
-
-            const nextProducts: Product[] = [];
-            for (const entry of snapshot.docs) {
-              const product = productFromRemote(entry.id, entry.data());
-              if (product) nextProducts.push(product);
-            }
-
             setProducts(nextProducts);
-            lastCatalogRefresh = Date.now();
             setCatalogReady(true);
             setError(null);
             void writeCachedCatalog(nextProducts).catch(() => undefined);
@@ -139,6 +156,9 @@ export function useNrdCatalog() {
               setError("Não foi possível atualizar o catálogo agora.");
             }
           } finally {
+            abort.abort();
+            window.clearTimeout(startRest);
+            window.clearTimeout(rejectDeadline);
             catalogRequestInFlight = false;
           }
         };
@@ -147,6 +167,7 @@ export function useNrdCatalog() {
           if (document.visibilityState === "visible") void refreshCatalog();
         };
         window.addEventListener("focus", refreshWhenActive);
+        window.addEventListener("online", refreshWhenActive);
         document.addEventListener("visibilitychange", refreshWhenActive);
 
         stopSettings = onSnapshot(
@@ -172,10 +193,20 @@ export function useNrdCatalog() {
           void refreshCatalog(true);
         }
       } catch {
-        if (!disposed) {
-          setCatalogReady(true);
-          setSettingsReady(true);
-          setError("Não foi possível conectar ao catálogo agora.");
+        if (disposed) return;
+        const controller = new AbortController();
+        activeCatalogRequest = controller;
+        const cutoff = window.setTimeout(() => controller.abort(), 27_000);
+        try {
+          const next = await fetchPublicCatalog(controller.signal);
+          if (disposed) return;
+          setProducts(next);
+          void writeCachedCatalog(next).catch(() => undefined);
+        } catch {
+          if (!disposed) setError("Não foi possível conectar ao catálogo agora.");
+        } finally {
+          window.clearTimeout(cutoff);
+          if (!disposed) { setCatalogReady(true); setSettingsReady(true); }
         }
       }
     };
@@ -196,9 +227,11 @@ export function useNrdCatalog() {
       disposed = true;
       if (remoteStartTimer !== null) window.clearTimeout(remoteStartTimer);
       if (backgroundRefreshTimer !== null) window.clearTimeout(backgroundRefreshTimer);
+      activeCatalogRequest?.abort();
       stopSettings?.();
       if (refreshWhenActive) {
         window.removeEventListener("focus", refreshWhenActive);
+        window.removeEventListener("online", refreshWhenActive);
         document.removeEventListener("visibilitychange", refreshWhenActive);
       }
     };
