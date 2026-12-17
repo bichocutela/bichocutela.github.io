@@ -173,7 +173,10 @@ const PWA_SUPABASE_URL = ((import.meta as ImportMeta & { env?: Record<string, st
 const PWA_SUPABASE_ANON_KEY = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_SUPABASE_ANON_KEY || "";
 const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
 
-export async function checkWalletPilotConnection(): Promise<void> {
+type WalletResponse = { connected?: boolean; enabled?: boolean; hasUpcoming?: boolean; saveUrl?: string; result?: string };
+type WalletAction = "check-credential" | "status" | "add" | "sync-saved";
+
+async function requestMestreWallet(action: WalletAction): Promise<WalletResponse> {
   const user = nrdAuth.currentUser;
   if (!user || user.email?.toLowerCase() !== MASTER_EMAIL) {
     throw new Error("Entre como Mestre para testar a Carteira.");
@@ -186,7 +189,7 @@ export async function checkWalletPilotConnection(): Promise<void> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 22000);
   try {
-    const response = await fetch(`${PWA_SUPABASE_URL}/functions/v1/nrd-wallet-days-off?action=check-credential`, {
+    const response = await fetch(`${PWA_SUPABASE_URL}/functions/v1/nrd-wallet-days-off?action=${action}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${PWA_SUPABASE_ANON_KEY}`, apikey: PWA_SUPABASE_ANON_KEY, "x-firebase-token": token },
       signal: controller.signal,
@@ -197,13 +200,44 @@ export async function checkWalletPilotConnection(): Promise<void> {
     if (nrdAuth.currentUser?.uid !== user.uid || response.status === 401 || response.status === 403) {
       throw new Error("Não foi possível confirmar a sessão Mestre. Entre novamente e tente o teste.");
     }
-    const result = await response.json().catch(() => ({})) as { connected?: boolean };
-    if (!response.ok || result.connected !== true) throw new Error("O servidor não conseguiu confirmar o acesso à Carteira.");
+    if (action === "status" && response.status === 503) return { enabled: false };
+    const result = await response.json().catch(() => ({})) as WalletResponse;
+    if (!response.ok) throw new Error("A Carteira não respondeu como esperado. Tente novamente.");
+    return result;
   } finally {
     window.clearTimeout(timeout);
   }
 }
 
+
+export async function checkWalletPilotConnection() {
+  if ((await requestMestreWallet("check-credential")).connected !== true) {
+    throw new Error("O servidor não conseguiu confirmar o acesso à Carteira.");
+  }
+}
+
+export async function mestreWalletAvailable() {
+  return (await requestMestreWallet("status")).enabled === true;
+}
+
+export async function createMestreWalletLink() {
+  const response = await requestMestreWallet("add");
+  if (response.hasUpcoming === false) return null;
+  const link = response.saveUrl;
+  if (response.hasUpcoming !== true || !link || link.length > 1900 ||
+      !/^https:\/\/pay\.google\.com\/gp\/v\/save\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(link)) {
+    throw new Error("Não foi possível conferir o link da Carteira.");
+  }
+  return link;
+}
+
+export async function refreshMestreWallet() {
+  const { result } = await requestMestreWallet("sync-saved");
+  if (result === "not-enrolled") return "Adicione o cartão primeiro na Carteira.";
+  if (result === "current") return "O cartão já está em dia.";
+  if (result === "updated") return "As datas do cartão foram atualizadas.";
+  throw new Error("Não foi possível confirmar a atualização do cartão.");
+}
 
 export async function uploadManagementImage(file: File, folder: string) {
   if (!file || file.size <= 0) throw new Error("O arquivo selecionado está vazio ou não pôde ser lido.");
