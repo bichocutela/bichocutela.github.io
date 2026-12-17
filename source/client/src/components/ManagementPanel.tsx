@@ -37,6 +37,9 @@ import {
   THEME_OPTIONS,
   createCatalogSnapshot,
   checkWalletPilotConnection,
+  createMestreWalletLink,
+  mestreWalletAvailable,
+  refreshMestreWallet,
   deleteManagedProduct,
   deleteManagedProducts,
   deleteTab,
@@ -154,23 +157,61 @@ export default function ManagementPanel({ initiallyOpen = false, manageDrawerEnt
 
 function WalletConnectionCheck() {
   const [busy, setBusy] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [result, setResult] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    void mestreWalletAvailable().then((enabled) => {
+      if (mounted) setAvailable(enabled);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
+
+  async function run(action: "check" | "add" | "sync") {
+    setBusy(true);
+    setResult("");
+    try {
+      if (action === "add") {
+        const link = await createMestreWalletLink();
+        if (!link) setResult("Nenhuma próxima folga manual sincronizada. Adicione uma folga no NRD e tente de novo.");
+        else window.location.assign(link);
+      } else if (action === "sync") {
+        setResult(await refreshMestreWallet());
+      } else {
+        await checkWalletPilotConnection();
+        setResult("Conexão com a Carteira confirmada.");
+      }
+    } catch (error) {
+      setResult(error instanceof Error && error.name === "Error" ? error.message : "O teste não terminou. Tente novamente.");
+    } finally {
+      setBusy(false);
+      setConfirm(false);
+    }
+  }
+
   return (
-    <section className="nrd-management-card" aria-label="Carteira do Google">
-      <h3>Carteira do Google</h3>
-      <p>Verifica a conexão sem consultar ou enviar folgas.</p>
-      <button type="button" className="nrd-management-primary" disabled={busy} onClick={async () => {
-        setBusy(true);
-        setResult("");
-        try {
-          await checkWalletPilotConnection();
-          setResult("Conexão com a Carteira confirmada.");
-        } catch (error) {
-          setResult(error instanceof Error && error.name === "Error" ? error.message : "O teste não terminou. Tente novamente.");
-        } finally {
-          setBusy(false);
-        }
-      }}>{busy ? "Verificando…" : "Testar conexão da Carteira"}</button>
+    <section className="nrd-management-card" aria-label="Minhas Folgas na Carteira do Google">
+      <h3>{available ? "Minhas Folgas na Carteira do Google" : "Carteira do Google"}</h3>
+      {available ? <>
+        <p>O mesmo cartão no site e no NRD para Android.</p>
+        {confirm ? <div>
+          <p>Adicionar só suas próximas folgas cadastradas manualmente e manter o cartão atualizado?</p>
+          <button type="button" className="nrd-management-primary" disabled={busy} onClick={() => void run("add")}>
+            {busy ? "Preparando…" : "Continuar para a Carteira"}
+          </button>
+          <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Cancelar</button>
+        </div> : <>
+          <button type="button" className="nrd-management-primary" disabled={busy} onClick={() => setConfirm(true)}><img src="/wallet-assets/adicionar-wallet-pt.png" alt="Adicionar à Carteira do Google" width={220} style={{ maxWidth: "100%" }} /></button>
+          <button type="button" disabled={busy} onClick={() => void run("sync")}>Sincronizar agora</button>
+        </>}
+      </> : <>
+        <p>Verifica a conexão sem consultar ou enviar folgas.</p>
+        <button type="button" className="nrd-management-primary" disabled={busy} onClick={() => void run("check")}>
+          {busy ? "Verificando…" : "Testar conexão da Carteira"}
+        </button>
+      </>}
       <p role="status" aria-live="polite">{result}</p>
     </section>
   );
