@@ -36,6 +36,7 @@ import {
   MASTER_EMAIL,
   THEME_OPTIONS,
   createCatalogSnapshot,
+  checkWalletPilotConnection,
   deleteManagedProduct,
   deleteManagedProducts,
   deleteTab,
@@ -144,11 +145,35 @@ export default function ManagementPanel({ initiallyOpen = false, manageDrawerEnt
         {role === "mestre" && section === "appearance" && <Appearance settings={data.settings} refresh={refresh} />}
         {role === "mestre" && section === "notifications" && <Notifications settings={data.settings} refresh={refresh} />}
         {role === "mestre" && section === "pwa" && <PwaSettings settings={data.settings} refresh={refresh} />}
-        {role === "mestre" && section === "logins" && <IntegrationLogins />}
+        {role === "mestre" && section === "logins" && <><WalletConnectionCheck /><IntegrationLogins /></>}
         {role === "mestre" && section === "advanced" && <Advanced data={data} refresh={refresh} />}
       </>}</main>
     </>}
   </section></div>;
+}
+
+function WalletConnectionCheck() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  return (
+    <section className="nrd-management-card" aria-label="Carteira do Google">
+      <h3>Carteira do Google</h3>
+      <p>Verifica a conexão sem consultar ou enviar folgas.</p>
+      <button type="button" className="nrd-management-primary" disabled={busy} onClick={async () => {
+        setBusy(true);
+        setResult("");
+        try {
+          await checkWalletPilotConnection();
+          setResult("Conexão com a Carteira confirmada.");
+        } catch (error) {
+          setResult(error instanceof Error && error.name === "Error" ? error.message : "O teste não terminou. Tente novamente.");
+        } finally {
+          setBusy(false);
+        }
+      }}>{busy ? "Verificando…" : "Testar conexão da Carteira"}</button>
+      <p role="status" aria-live="polite">{result}</p>
+    </section>
+  );
 }
 
 function Login({ onRole }: { onRole: (role: ManagementRole) => void }) {
