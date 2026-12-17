@@ -173,6 +173,38 @@ const PWA_SUPABASE_URL = ((import.meta as ImportMeta & { env?: Record<string, st
 const PWA_SUPABASE_ANON_KEY = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_SUPABASE_ANON_KEY || "";
 const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
 
+export async function checkWalletPilotConnection(): Promise<void> {
+  const user = nrdAuth.currentUser;
+  if (!user || user.email?.toLowerCase() !== MASTER_EMAIL) {
+    throw new Error("Entre como Mestre para testar a Carteira.");
+  }
+  if (!PWA_SUPABASE_ANON_KEY || PWA_SUPABASE_URL !== "https://kkayksyzksexoarpfxyj.supabase.co") {
+    throw new Error("O teste não está configurado neste ambiente.");
+  }
+  const token = await user.getIdToken();
+  if (nrdAuth.currentUser?.uid !== user.uid) throw new Error("A sessão mudou. Entre novamente.");
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 22000);
+  try {
+    const response = await fetch(`${PWA_SUPABASE_URL}/functions/v1/nrd-wallet-days-off?action=check-credential`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${PWA_SUPABASE_ANON_KEY}`, apikey: PWA_SUPABASE_ANON_KEY, "x-firebase-token": token },
+      signal: controller.signal,
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+    });
+    if (nrdAuth.currentUser?.uid !== user.uid || response.status === 401 || response.status === 403) {
+      throw new Error("Não foi possível confirmar a sessão Mestre. Entre novamente e tente o teste.");
+    }
+    const result = await response.json().catch(() => ({})) as { connected?: boolean };
+    if (!response.ok || result.connected !== true) throw new Error("O servidor não conseguiu confirmar o acesso à Carteira.");
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+
 export async function uploadManagementImage(file: File, folder: string) {
   if (!file || file.size <= 0) throw new Error("O arquivo selecionado está vazio ou não pôde ser lido.");
   if (file.size > MAX_UPLOAD_BYTES) throw new Error("Arquivo maior que 80 MB.");
