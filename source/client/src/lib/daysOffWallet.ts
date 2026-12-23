@@ -14,7 +14,7 @@ function parseMonth(raw:Record<string,unknown>|undefined,month:string):MonthSnap
   if(!Array.isArray(raw.days)||typeof raw.updatedAt!=="number"||!Number.isSafeInteger(raw.updatedAt)) throw Error("Folgas indisponíveis.");
   const max=daysInMonth(month);
   if(raw.days.some(d=>!Number.isInteger(d)||d<1||d>max))throw Error("Folgas inválidas.");
-  return {days:[...new Set(raw.days as number[])].sort((a,b)=>a-b),updatedAt:raw.updatedAt};
+  return {days:Array.from(new Set(raw.days as number[])).sort((a,b)=>a-b),updatedAt:raw.updatedAt};
 }
 export async function ensurePersonalAccess(uid:string){
   owner(uid);
@@ -30,7 +30,7 @@ export async function loadDays(uid:string,month:string) {
 export async function saveDays(uid:string,month:string,days:number[],previous:MonthSnapshot) {
   owner(uid);const max=daysInMonth(month);
   if(days.some(d=>!Number.isInteger(d)||d<1||d>max))throw Error("Datas inválidas.");
-  const next=[...new Set(days)].sort((a,b)=>a-b);
+  const next=Array.from(new Set(days)).sort((a,b)=>a-b);
   const ref=doc(nrdDb,"manual_days_off",uid,"months",month);
   const updatedAt=await runTransaction(nrdDb,async tx=>{
     owner(uid);const current=parseMonth((await tx.get(ref)).data(),month);owner(uid);
