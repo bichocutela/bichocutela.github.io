@@ -16,6 +16,12 @@ function parseMonth(raw:Record<string,unknown>|undefined,month:string):MonthSnap
   if(raw.days.some(d=>!Number.isInteger(d)||d<1||d>max))throw Error("Folgas inválidas.");
   return {days:[...new Set(raw.days as number[])].sort((a,b)=>a-b),updatedAt:raw.updatedAt};
 }
+export async function ensurePersonalAccess(uid:string){
+  owner(uid);
+  const access=await remoteRequest("nrd-promotion-control",{operation:"access"},"",uid);
+  owner(uid);
+  if(access.enabled!==true)throw Error("Esta conta NRD não está ativa.");
+}
 export async function loadDays(uid:string,month:string) {
   owner(uid);daysInMonth(month);
   const snapshot=await getDocFromServer(doc(nrdDb,"manual_days_off",uid,"months",month));

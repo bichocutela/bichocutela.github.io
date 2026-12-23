@@ -3,7 +3,7 @@ import {onAuthStateChanged,signInWithEmailAndPassword,signOut,type User} from "f
 import {Link} from "wouter";
 import {nrdAuth} from "@/lib/firebase";
 import {releaseRemoteSession} from "@/lib/nrdRemote";
-import {currentMonth,daysInMonth,loadDays,loginEmail,registeredEmail,saveDays,syncMessage,syncWalletAfterSave,validateWalletLink,walletRequest,type MonthSnapshot} from "@/lib/daysOffWallet";
+import {currentMonth,daysInMonth,ensurePersonalAccess,loadDays,loginEmail,registeredEmail,saveDays,syncMessage,syncWalletAfterSave,validateWalletLink,walletRequest,type MonthSnapshot} from "@/lib/daysOffWallet";
 import "./MyDaysOff.css";
 
 function PersonalDays({user,onLogout}:{user:User;onLogout:()=>Promise<void>}) {
@@ -22,10 +22,13 @@ function PersonalDays({user,onLogout}:{user:User;onLogout:()=>Promise<void>}) {
     if(!month)return;
     (async()=>{
       try {
-        const status=await walletRequest(uid,"status");
-        if(!active)return;setAvailable(status.enabled===true);
+        await ensurePersonalAccess(uid);
         const snapshot=await loadDays(uid,month);
-        if(active){setLoaded(snapshot);setDays(snapshot.days);}
+        if(!active)return;setLoaded(snapshot);setDays(snapshot.days);
+        try {
+          const status=await walletRequest(uid,"status");
+          if(active)setAvailable(status.enabled===true);
+        }catch { if(active)setAvailable(false); }
       }catch(e){if(active)setMessage(e instanceof Error?e.message:"Não foi possível consultar as folgas.");}
     })();
     return ()=>{active=false;};
