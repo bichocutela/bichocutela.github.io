@@ -1,0 +1,18 @@
+.days-off-page { max-width:42rem;margin:0 auto;padding:1.2rem 1rem 3rem;min-height:100dvh;color:#172e23;background:#f6f8f3; }
+.days-off-page h1 { font-size:clamp(1.8rem,7vw,2.5rem);font-weight:900;margin:.8rem 0 .4rem; }
+.days-off-page h2 { font-size:1.15rem;font-weight:800;margin:0 0 .75rem; }
+.days-off-page p { margin:.5rem 0;line-height:1.5; }
+.days-off-page button,.days-off-back { min-height:44px;min-width:44px;border-radius:.75rem;padding:.55rem .8rem;border:1px solid #b8c8bf;background:#fff;color:#173b29;font-weight:700; }
+.days-off-page button:disabled { opacity:.56;cursor:not-allowed; }
+.days-off-back { display:inline-flex;align-items:center; }
+.days-off-card { background:white;padding:1rem;border-radius:1rem;border:1px solid #d4ddd5;margin-top:1rem; }
+.days-off-card label { display:flex;flex-direction:column;gap:.3rem;font-weight:700;margin-bottom:.8rem; }
+.days-off-card input { padding:.65rem;min-height:44px;border:1px solid #9caea4;border-radius:.6rem;color:#173b29;background:#fff; }
+.days-off-session,.days-off-actions { display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.75rem; }
+.days-off-session { justify-content:space-between; }
+.days-off-grid { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.3rem;margin:.8rem 0; }
+.days-off-grid button { min-width:0;padding:.4rem 0; }
+.days-off-grid button[aria-pressed="true"],.days-off-page .days-off-primary { background:#17603d;color:#fff;border-color:#17603d; }
+.days-off-page .days-off-wallet { border:none;background:transparent;padding:0; }
+.days-off-wallet img { max-width:100%;height:auto; }
+.days-off-message { padding:.8rem;border:1px solid #a0b8a6;border-radius:.75rem;background:#e6f1e8; }

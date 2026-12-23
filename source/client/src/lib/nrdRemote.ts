@@ -21,10 +21,12 @@ function deviceToken() {
 export async function remoteRequest(
   service: string,
   body?: Record<string, unknown>,
-  scope = ""
+  scope = "",
+  expectedUid?: string
 ): Promise<any> {
   await nrdAuth.authStateReady();
   const user = nrdAuth.currentUser;
+  if (expectedUid !== undefined && user?.uid !== expectedUid) throw Error("A sessão mudou. Entre novamente.");
   const token = await user?.getIdToken(false);
   const restricted = user?.email?.endsWith("@usuarios.nrdlojas.com");
   if (
@@ -37,7 +39,7 @@ export async function remoteRequest(
       claiming = remoteRequest("nrd-account-admin/session", {
         action: "claim",
         deviceToken: deviceToken(),
-      })
+      }, "", expectedUid)
         .then(() => {
           claimedUid = user.uid;
         })
@@ -46,6 +48,7 @@ export async function remoteRequest(
         });
     await claiming;
   }
+  if (expectedUid !== undefined && nrdAuth.currentUser?.uid !== expectedUid) throw Error("A sessão mudou. Entre novamente.");
   const response = await fetch(`${base}/functions/v1/${service}`, {
     method: body ? "POST" : "GET",
     cache: "no-store",
@@ -61,7 +64,11 @@ export async function remoteRequest(
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const payload = await response.json().catch(() => ({}));
+  if (expectedUid !== undefined && nrdAuth.currentUser?.uid !== expectedUid) throw Error("A sessão mudou. Entre novamente.");
   if (!response.ok) {
+    if (expectedUid !== undefined && response.status === 409 && payload.error === "RETRY") {
+      throw Object.assign(new Error("Sincronização em andamento. Aguarde."), {code:"WALLET_RETRY"});
+    }
     const messages: Record<string, string> = {
       ACCESS_DENIED:
         "Entre com uma conta NRD liberada pelo Mestre para acessar as promoções.",
