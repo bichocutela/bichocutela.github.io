@@ -18,6 +18,7 @@ import {
 import { fetchStores, fetchStoreOffers } from "@/lib/stores";
 import NrdAccessForm from "@/components/NrdAccessForm";
 import OfferImage from "@/components/OfferImage";
+import { categoryPreviewCount } from "@/lib/promotionPreviewLayout";
 import "./PromotionsModal.css";
 export const money = (value: number) =>
   value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -43,6 +44,26 @@ export default function PromotionsModal({ onClose }: { onClose: () => void }) {
     setFocusedOffer(previous => previous ? result.offers.find(offer => offer.id === previous.id) ?? null : null);
   }, [result.offers]);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const [previewCount, setPreviewCount] = useState(3);
+  useEffect(() => {
+    const area = scrollArea.current;
+    if (!area) return;
+    const measure = () => {
+      const style = window.getComputedStyle(area);
+      const contentWidth = area.clientWidth -
+        (Number.parseFloat(style.paddingLeft) || 0) -
+        (Number.parseFloat(style.paddingRight) || 0);
+      setPreviewCount(categoryPreviewCount(contentWidth, window.matchMedia("(min-width: 800px)").matches));
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(area);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [access, setAccess] = useState(false);
@@ -206,7 +227,7 @@ export default function PromotionsModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="nrd-modal-backdrop nrd-promo-fullscreen-backdrop">
       <section
-        className={`nrd-modal nrd-promo-modal nrd-android-promotions nrd-promotions-native${category ? " is-category" : ""}`}
+        className={`nrd-modal nrd-promo-modal nrd-android-promotions nrd-promotions-native${category ? " is-category" : !query ? " is-overview" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="Promoções"
@@ -371,7 +392,7 @@ export default function PromotionsModal({ onClose }: { onClose: () => void }) {
                           </button>
                         </div>
                         <div className="nrd-promo-preview-lane">
-                          {offers.slice(0, 3).map(offer => (
+                          {offers.slice(0, previewCount).map(offer => (
                             <article
                               key={offer.id}
                               className="nrd-promo-preview-card"
