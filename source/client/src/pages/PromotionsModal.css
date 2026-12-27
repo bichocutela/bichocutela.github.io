@@ -285,3 +285,17 @@
 @media(min-width:800px){.nrd-promotions-native>.nrd-promo-families,.nrd-modal.nrd-promotions-native>header,.nrd-promo-scroll{width:100%;max-width:1100px;margin-left:auto;margin-right:auto}.nrd-promo-preview-card{flex-basis:184px}.nrd-promo-preview-lane{gap:16px}.nrd-promotions-native .nrd-promo-product-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:380px){.nrd-promotions-native .nrd-promo-product{grid-template-columns:100px minmax(0,1fr)}.nrd-promotions-native .nrd-promo-product .nrd-offer-image{height:118px}.nrd-promotions-native .nrd-promo-toolbar>select{max-width:132px}.nrd-promo-preview-card{flex-basis:156px}}
 .nrd-promotions-native>header button:last-child{background:transparent;width:42px;height:42px}.nrd-promotions-native>header button[aria-label="Atualizar promoções"]{background:#ffe8a1;width:48px;height:48px}.nrd-promotions-native .nrd-promo-favorites-toggle{font-size:0}.nrd-promotions-native.is-category .nrd-promo-toolbar{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}.nrd-promotions-native.is-category .nrd-promo-toolbar>select{grid-column:3}.nrd-promotions-native.is-category .nrd-promo-toolbar .nrd-promo-category-back{grid-column:1;grid-row:1;display:flex;align-items:center;gap:5px;font-size:12px;width:auto;margin:0;padding:10px 12px;justify-self:start}.nrd-promotions-native .nrd-promo-category-total{font-size:12px;line-height:1.4;grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nrd-promotions-native.is-category .nrd-promo-toolbar>select{max-width:135px}
+
+/* The category overview fills a wider desktop without squeezing the cards or changing mobile. */
+@media (min-width: 800px) {
+  .nrd-promotions-native.is-overview > .nrd-promo-families,
+  .nrd-modal.nrd-promotions-native.is-overview > header,
+  .nrd-promotions-native.is-overview > .nrd-promo-scroll {
+    max-width: 1440px;
+  }
+  .nrd-promotions-native.is-overview .nrd-promo-preview-card {
+    box-sizing: border-box;
+    flex: 1 0 184px;
+    max-width: 224px;
+  }
+}
