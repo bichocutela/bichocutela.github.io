@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { consult, exactProduct, identifierRank } from "../../../../supabase/functions/product-consultation/search";
+import { collectDescription, consult, descriptionSeeds, exactProduct, identifierRank } from "../../../../supabase/functions/product-consultation/search";
 import { matchingConsultationHints, queryIdentifiers } from "./consultationIdentifiers";
 
 describe("Consultar Preços no PWA", () => {
@@ -49,11 +49,11 @@ describe("Consultar Preços no PWA", () => {
     expect(read.mock.calls.map(call => call[1])).toEqual(["feijao", "feij"]);
   });
 
-  it("preserva a pesquisa comum e não consulta mais páginas do que o limite na pesquisa com marca", async () => {
+  it("limita consultas comuns e preserva o limite na pesquisa com marca", async () => {
     const read = vi.fn(async (_field: string, _query: string, _page: number) => ({ items: [{ code: "1", description: "Chocolate KitKat" }], totalPages: 80 }));
-    await consult(read, "chocolate", 2, false);
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledWith("description", "chocolate", 2, 20);
+    expect((await consult(read, "chocolate", 2, false)).partial).toBe(true);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(24);
+    expect(read).toHaveBeenCalledWith("description", "chocolate", 0, 250);
     read.mockClear();
     expect((await consult(read, "chocolate#kitkat", 0, true)).partial).toBe(true);
     expect(read.mock.calls.every(call => call[2] === 0)).toBe(true);
@@ -67,6 +67,59 @@ describe("Consultar Preços no PWA", () => {
     }));
     expect((await consult(read, "chocolate#kitkat", 0, false)).items).toEqual([row]);
     expect(read.mock.calls.map(call => call[1])).toEqual(["chocolate", "kitkat", "kit kat"]);
+  });
+
+
+  it("une 242 produtos sem acento e 135 com acento, em todas as páginas", async () => {
+    const rows = [
+      ...Array.from({length:242}, (_, i) => ({ code: "s" + i, barCode: "s" + i, description: "Nordestao produto " + i })),
+      ...Array.from({length:135}, (_, i) => ({ code: "a" + i, barCode: "a" + i, description: "Nordestão produto " + i })),
+      { code: "outro", description: "Nordeste produto", barCode: "outro" },
+    ];
+    const read = vi.fn(async (_field: string, seed: string, page: number, size: number) => {
+      const matched = rows.filter(row => row.description.toLowerCase().includes(seed));
+      return { items: matched.slice(page*size,(page+1)*size), totalCount:matched.length,totalPages: Math.ceil(matched.length/size) };
+    });
+    const plain = await collectDescription(read, "nordestao", false);
+    const accented = await collectDescription(read, "NORDESTÃO", false);
+    expect(plain.partial).toBe(false);
+    expect(plain.items).toHaveLength(377);
+    expect(accented).toEqual(plain);
+    expect(descriptionSeeds("nordestão")).toEqual(descriptionSeeds("nordestao"));
+    const second = await consult(read, "Nordestão", 1, false);
+    expect(second.items).toEqual(plain.items.slice(20,40));
+    expect(second.totalCount).toBe(377);
+  });
+
+  it("funciona genericamente com cedilha e múltiplos acentos", async () => {
+    const rows = ["Açúcar refinado", "Acucar refinado", "Açaí 500ml", "Acai 500ml", "Maçã verde", "Maca verde",
+      "Café", "Cafe", "Pão de queijo", "Pao de queijo", "Feijão", "Feijao"]
+      .map((description,i)=>({code:String(i),barCode:String(i),description}));
+    const read = vi.fn(async (_field:string,seed:string)=>({items:rows.filter(r=>r.description.toLowerCase().includes(seed)),totalPages:1}));
+    for (const [a,b] of [["acucar","açúcar"],["acai","açaí"],["maca","maçã"],["cafe","café"],["pao","pão"],["feijao","feijão"]]) {
+      const left = await collectDescription(read,a,false);
+      expect(left.items).toHaveLength(2);
+      expect(left.partial).toBe(false);
+      expect(await collectDescription(read,b,false)).toEqual(left);
+    }
+  });
+
+  it("delimita o autocomplete e não afirma que uma consulta truncada está completa", async () => {
+    const read = vi.fn(async () => ({items:[{code:"1",description:"Nordestão"}],totalPages:100}));
+    const result = await consult(read,"nordestao",0,true);
+    expect(result.partial).toBe(true);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it("mantém o resultado disponível e sinaliza falha de uma grafia alternativa", async () => {
+    const read = vi.fn(async (_field:string, seed:string) => {
+      if (seed !== "nordestao") throw Error("rate_limited");
+      return {items:[{code:"1",description:"Nordestao"}],totalPages:1};
+    });
+    const result = await consult(read,"nordestão",0,false);
+    expect(result.items).toEqual([{code:"1",description:"Nordestao"}]);
+    expect(result.partial).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("nunca escolhe um preço de outro EAN ou de um código ambíguo", () => {

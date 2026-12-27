@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
-import { consult, exactProduct, rowsOf } from "./search.ts";
+import { collectDescription, consult, descriptionKey, descriptionPage, exactProduct, rowsOf, type DescriptionSnapshot } from "./search.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -21,6 +21,7 @@ type Json = Record<string, unknown>;
 let cachedSession: SourceSession | null = null;
 let loginInFlight: Promise<SourceSession> | null = null;
 const responseCache = new Map<string, { expiresAt: number; payload: unknown }>();
+const descriptionCache = new Map<string, { expiresAt: number; snapshot: DescriptionSnapshot }>();
 
 function corsHeaders(req: Request) {
   const origin = req.headers.get("origin") ?? "";
@@ -189,15 +190,28 @@ function cleanQuery(value: unknown) {
 }
 
 async function searchProducts(query: string, page: number, categoryId: string, fresh: boolean, preview = false) {
+  const ordinaryDescription = !/^\d+$/.test(query) && !query.includes("#");
   const cacheKey = JSON.stringify(["search", query, page, categoryId, preview]);
   const cached = responseCache.get(cacheKey);
   if (!fresh && cached && cached.expiresAt > Date.now()) return cached.payload;
 
-  const result = await consult(async (field, value, sourcePage, size) => {
+  const read = async (field: "code" | "barCode" | "description", value: string, sourcePage: number, size: number) => {
     const params = new URLSearchParams({ pageSize: String(size), pageIndex: String(sourcePage), [field]: value });
     if (categoryId) params.set("productCategoryIds", categoryId);
     return await sourceGet("Product/all", params);
-  }, query, page, preview);
+  };
+  if (ordinaryDescription) {
+    const key = JSON.stringify([descriptionKey(query), categoryId, preview]);
+    const previous = descriptionCache.get(key);
+    if (!fresh && previous && previous.expiresAt > Date.now()) return descriptionPage(previous.snapshot, page);
+    const snapshot = await collectDescription(read, query, preview);
+    // Reuse exactly the same collected set between pages and accent spellings.
+    descriptionCache.delete(key);
+    descriptionCache.set(key, { expiresAt: Date.now() + 20_000, snapshot });
+    while (descriptionCache.size > 12) descriptionCache.delete(descriptionCache.keys().next().value!);
+    return descriptionPage(snapshot, page);
+  }
+  const result = await consult(read, query, page, preview);
   if (result.partial !== true) responseCache.set(cacheKey, { expiresAt: Date.now() + 20_000, payload: result });
   if (responseCache.size > 120) {
     for (const [key, value] of responseCache) if (value.expiresAt < Date.now()) responseCache.delete(key);
@@ -267,6 +281,7 @@ Deno.serve(async (req: Request) => {
       await storeCredentials({ login, password });
       cachedSession = validated;
       responseCache.clear();
+      descriptionCache.clear();
       return json(req, { ok: true });
     }
 

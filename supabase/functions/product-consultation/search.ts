@@ -24,6 +24,81 @@ export function exactProduct(rows: Row[], code: string, barcode: string) {
 const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, " ").trim();
 const tokens = (value: string) => normalize(value).split(" ").filter(Boolean);
+
+/** Every spelling of a Portuguese query uses the same upstream seeds. The
+ * bounded anchor is expanded, then the complete folded name is checked locally.
+ * Do not change display names or turn a partial provider scan into a total. */
+const portugueseForms: Record<string, string> = {
+  a: "aáàâã", e: "eéê", i: "ií", o: "oóôõ", u: "uúü", c: "cç",
+};
+export function descriptionKey(query: string) { return normalize(query); }
+export function descriptionSeeds(query: string) {
+  const key = descriptionKey(query);
+  if (!key) return [];
+  let best = "", variants = Infinity;
+  for (const word of key.split(" ")) {
+    for (let start = 0; start < word.length; start++) {
+      let count = 1;
+      for (let end = start; end < word.length; end++) {
+        count *= portugueseForms[word[end]]?.length ?? 1;
+        if (count > 10) break;
+        const length = end - start + 1;
+        if (length > best.length || (length === best.length && count < variants)) {
+          best = word.slice(start, end + 1); variants = count;
+        }
+      }
+    }
+  }
+  let seeds = [""];
+  for (const ch of best) seeds = seeds.flatMap(prefix => [...(portugueseForms[ch] ?? ch)].map(letter => prefix + letter));
+  return [...new Set([key, ...seeds.filter(Boolean)])];
+}
+
+export type DescriptionSnapshot = { items: Row[]; partial: boolean };
+export async function collectDescription(read: ReadPage, query: string, preview: boolean): Promise<DescriptionSnapshot> {
+  const key = descriptionKey(query);
+  if (!key) return { items: [], partial: false };
+  const seeds = descriptionSeeds(query);
+  // Autocomplete remains bounded; explicit search can cover more pages. A
+  // round-robin prevents a broad unaccented seed starving other spellings.
+  const budget = preview ? (key.length <= 3 ? 1 : 6) : 24;
+  const size = 250;
+  const planned = seeds.map(seed => ({ seed, next: 0, total: 1 }));
+  const found = new Map<string, Row>();
+  let reads = 0, partial = false, failed = false;
+  while (!failed && reads < budget && planned.some(p => p.next < p.total)) {
+    for (const plan of planned) {
+      if (reads >= budget) break;
+      if (plan.next >= plan.total) continue;
+      const index = plan.next++;
+      reads++;
+      let batch: Row;
+      try { batch = await read("description", plan.seed, index, size); }
+      catch (error) {
+        if (reads === 1) throw error;
+        failed = true; partial = true; break; // Do not retry a denied or unavailable source.
+      }
+      const rows = rowsOf(batch);
+      const pages = Math.max(1, pageCount(batch));
+      if (index === 0) plan.total = pages;
+      else if (pages !== plan.total) throw new Error("upstream_changed");
+      if (index + 1 < plan.total && !rows.length) throw new Error("upstream_incomplete");
+      for (const row of rows) {
+        if (!normalize(text(row.description)).includes(key)) continue;
+        const id = text(row.id);
+        const identity = rowKey(row);
+        found.set(identity === '["",""]' ? id || text(row.description) : identity, row);
+      }
+    }
+  }
+  if (planned.some(p => p.next < p.total)) partial = true;
+  return { items: [...found.values()].sort((a,b) => alphabetic(a,b) || text(a.code).localeCompare(text(b.code)) || text(a.barCode).localeCompare(text(b.barCode))), partial };
+}
+export function descriptionPage(snapshot: DescriptionSnapshot, page: number): Row {
+  return { items: snapshot.items.slice(page * 20, (page + 1) * 20), pageIndex: page,
+    totalPages: Math.ceil(snapshot.items.length / 20), totalCount: snapshot.items.length, partial: snapshot.partial };
+}
+
 function matchesCompound(haystack: string, needle: string) {
   const words = tokens(haystack);
   const target = normalize(needle).replaceAll(" ", "");
@@ -73,7 +148,7 @@ export async function consult(read: ReadPage, query: string, page: number, previ
       partial: pages.length !== fields.length };
   }
 
-  if (!query.includes("#")) return await read("description", query, page, 20);
+  if (!query.includes("#")) return descriptionPage(await collectDescription(read, query, preview), page);
   const [product, ...rawQualifiers] = query.split("#").map(value => value.trim());
   const qualifiers = rawQualifiers.filter(Boolean);
   if (!product || !qualifiers.length) return { items: [], pageIndex: 0, totalPages: 0, totalCount: 0 };
@@ -108,7 +183,7 @@ export async function consult(read: ReadPage, query: string, page: number, previ
   if (first.truncated || !found.size) {
     // A common name (e.g. chocolate) can fill many ACP pages before the requested brand.
     // Narrow it upstream by querying the brand as a separate seed, then require both terms locally.
-    const brand = qualifiers[0].toLowerCase();
+    const brand = normalize(qualifiers[0]);
     const variants = new Map([["kitkat", ["kit kat"]], ["tiojoao", ["tio joão", "tio joao"]]]);
     const seeds = new Set([brand, ...(variants.get(normalize(brand).replaceAll(" ", "")) ?? [])]);
     seeds.delete(seed);
