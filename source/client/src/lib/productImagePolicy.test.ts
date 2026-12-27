@@ -59,3 +59,16 @@ describe("ordered exact photo pipeline", () => {
     expect(result).toBe("photo.jpg");expect(provider.mock.calls[0]).toEqual(["cosmos",ean]);
   });
 });
+
+it("flags transient lookup failures for bounded mounted revalidation, not confirmed misses",async()=>{
+ const transient=vi.fn();
+ await resolveProductImage({photos:{},sources:["cosmos"]},[],"123",ean,{
+  official:async()=>({images:[],temporary:true}),provider:async()=>({images:[]}),canShow:async()=>false,onTemporary:transient
+ });
+ expect(transient).toHaveBeenCalled();
+ transient.mockClear();
+ await resolveProductImage({photos:{},sources:["cosmos"]},[],"123",ean,{
+  official:async()=>({images:[]}),provider:async()=>({images:[]}),canShow:async()=>false,onTemporary:transient
+ });
+ expect(transient).not.toHaveBeenCalled();
+});

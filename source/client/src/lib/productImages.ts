@@ -19,7 +19,7 @@ export function getProductImageSettings(): Promise<ImageSettings> {
     const sources = policy.status === "fulfilled" ? providerOrder(policy.value.order, policy.value.enabled) : previous?.sources ?? [];
     const photos = manual.status === "fulfilled" && manual.value.photos && typeof manual.value.photos === "object" && !Array.isArray(manual.value.photos)
       ? manual.value.photos as Record<string, unknown> : manual.status === "fulfilled" ? {} : previous?.photos ?? {};
-    const value = { sources, photos };
+    const value = { sources, photos, temporary: policy.status !== "fulfilled" || manual.status !== "fulfilled" };
     settingsCache = { value, until: Date.now() + (policy.status === "fulfilled" && manual.status === "fulfilled" ? 60000 : 15000) };
     return value;
   }).finally(() => { settingsPending = undefined; });
@@ -65,10 +65,10 @@ function lookUp(source: ImageProvider | "official", code: string, barcode: strin
       }
       success = true;
       return value;
-    } catch { return value; }
+    } catch { value = { images: [], temporary: true }; return value; }
     finally {
       if (value.blob) {
-        const blobs = [...cache.entries()].filter(([, entry]) => entry.value.blob);
+        const blobs = Array.from(cache.entries()).filter(([, entry]) => entry.value.blob);
         if (blobs.length >= 4) cache.delete(blobs[0][0]);
       }
       if (cache.size >= 256) cache.delete(cache.keys().next().value!);

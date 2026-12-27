@@ -23,6 +23,7 @@ export function useProductImage<T extends HTMLElement>(images: readonly string[]
   const [visible, setVisible] = useState(false);
   const [url, setUrl] = useState<string>();
   const [retry, setRetry] = useState(0);
+  const retryAttempts = useRef(0);
   const failures = useRef(new Set<string>());
   const failedBlob = useRef(false);
   const imageKey = JSON.stringify(images);
@@ -39,9 +40,12 @@ export function useProductImage<T extends HTMLElement>(images: readonly string[]
   useEffect(() => {
     if (!visible) return;
     let active = true;
+    let temporary = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const blobs = new Set<string>();
     const failed = failures.current;
     void (async () => {
+      let resolved = false;
       try {
         const config = await getProductImageSettings();
         if (!active) return;
@@ -51,11 +55,16 @@ export function useProductImage<T extends HTMLElement>(images: readonly string[]
           createBlob: blob => { const value = URL.createObjectURL(blob); blobs.add(value); return value; },
           discardBlob: value => { URL.revokeObjectURL(value); blobs.delete(value); },
           stopped: () => !active,
+          onTemporary: () => { temporary = true; },
         });
+        resolved = !!selected;
         if (active) setUrl(selected);
-      } catch { if (active) setUrl(undefined); }
+      } catch { temporary = true; if (active) setUrl(undefined); }
+      if (active && temporary && !resolved && retryAttempts.current < 2) {
+        timer = setTimeout(() => { if (active) { retryAttempts.current++; setRetry(n => n + 1); } }, 65000);
+      }
     })();
-    return () => { active = false; for (const blob of blobs) URL.revokeObjectURL(blob); };
+    return () => { active = false; clearTimeout(timer); blobs.forEach(blob => URL.revokeObjectURL(blob)); };
   }, [visible, initial, code, barcode, name, retry]);
   const onError = () => {
     if (!url) return;

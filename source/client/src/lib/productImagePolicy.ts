@@ -2,7 +2,7 @@ export const imageProviders = ["cosmos", "promofarma", "raia", "carone", "mateus
 export type ImageProvider = typeof imageProviders[number];
 const isProvider = (x: unknown): x is ImageProvider => typeof x === "string" && (imageProviders as readonly string[]).includes(x);
 export function providerOrder(order: unknown, enabled: unknown): ImageProvider[] {
-  const unique = (value: unknown) => Array.isArray(value) ? [...new Set(value.filter(isProvider))] : undefined;
+  const unique = (value: unknown) => Array.isArray(value) ? Array.from(new Set(value.filter(isProvider))) : undefined;
   const list = unique(order), active = unique(enabled);
   const additions = list?.length ? (["carone", "mateus", "varanda", "ciawhisky"] as const).filter(x => !list.includes(x)) : [];
   const on = new Set([...(active ?? imageProviders), ...additions]);
@@ -11,7 +11,7 @@ export function providerOrder(order: unknown, enabled: unknown): ImageProvider[]
 export function validPhotoCode(value: unknown): value is string {
   if (typeof value !== "string" || !/^(?:\d{8}|\d{11}|\d{12}|\d{13}|\d{14})$/.test(value) || /^0+$/.test(value)) return false;
   const code = value.length === 11 ? "0" + value : value;
-  const digits = [...code].map(Number).reverse();
+  const digits = Array.from(code).map(Number).reverse();
   return (digits[0] + digits.slice(1).reduce((a, n, i) => a + n * (i % 2 ? 1 : 3), 0)) % 10 === 0;
 }
 const photoKey = (code: string) => code.trim().replace(/^0+/, "") || "0";
@@ -47,8 +47,8 @@ export function safeProviderUrl(value: unknown, source: ImageProvider | "officia
     return true;
   } catch { return false; }
 }
-export type ImageSettings = { sources: ImageProvider[]; photos: Record<string, unknown> };
-export type ImageResult = { images: string[]; barcode?: string; blob?: Blob };
+export type ImageSettings = { sources: ImageProvider[]; photos: Record<string, unknown>; temporary?: boolean };
+export type ImageResult = { images: string[]; barcode?: string; blob?: Blob; temporary?: boolean };
 type Dependencies = {
   official: (code: string, barcode: string) => Promise<ImageResult>;
   provider: (source: ImageProvider, barcode: string) => Promise<ImageResult>;
@@ -56,6 +56,7 @@ type Dependencies = {
   createBlob?: (blob: Blob) => string;
   discardBlob?: (url: string) => void;
   stopped?: () => boolean;
+  onTemporary?: () => void;
 };
 /** Query next source only when the previous actual image could not render. */
 export async function resolveProductImage(settings: ImageSettings, initial: readonly string[], code: string, barcode: string, deps: Dependencies): Promise<string | undefined> {
@@ -69,22 +70,27 @@ export async function resolveProductImage(settings: ImageSettings, initial: read
       if (await deps.canShow(url) && !stopped()) return url;
     }
   };
+  if (settings.temporary) deps.onTemporary?.();
   const local = await pick([manualPhoto(settings.photos, code, barcode), ...initial]);
   if (local || stopped()) return local;
   const official = await deps.official(code, barcode);
+  if (official.temporary) deps.onTemporary?.();
   const ean = validPhotoCode(barcode) ? barcode : official.barcode ?? "";
   const direct = await pick([manualPhoto(settings.photos, code, ean), ...official.images]);
+  if (!direct && official.images.length) deps.onTemporary?.();
   if (direct || stopped() || !validPhotoCode(ean)) return direct;
   for (const source of settings.sources) {
     if (stopped()) break;
     const result = await deps.provider(source, ean);
     if (stopped()) break;
+    if (result.temporary) deps.onTemporary?.();
     if (result.blob && deps.createBlob && deps.discardBlob) {
       const url = deps.createBlob(result.blob);
       const shown = await pick([url]); if (shown) return shown;
-      deps.discardBlob(url);
+      deps.discardBlob(url); deps.onTemporary?.();
     }
     const candidate = await pick(result.images);
     if (candidate) return candidate;
+    if (result.images.length) deps.onTemporary?.();
   }
 }
