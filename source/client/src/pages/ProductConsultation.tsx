@@ -298,9 +298,9 @@ export default function ProductConsultation() {
   const resultLabel = useMemo(() => {
     if (!query.trim()) return "Digite o nome, código ou código de barras";
     if (loading && !page.items.length) return "Buscando produtos...";
-    if (!page.totalCount) return page.hints?.length ? "Códigos compatíveis" : "Nenhum produto encontrado";
+    if (!page.totalCount) return page.hints?.length ? "Códigos compatíveis" : page.partial ? "Nenhum resultado confirmado nesta busca" : "Nenhum produto encontrado";
     return `${page.totalCount.toLocaleString("pt-BR")} resultado${page.totalCount === 1 ? "" : "s"}`;
-  }, [query, loading, page.totalCount, page.items.length, page.hints?.length]);
+  }, [query, loading, page.totalCount, page.items.length, page.hints?.length, page.partial]);
 
   return <main className="pc-page">
     <header className="pc-header">
@@ -313,7 +313,7 @@ export default function ProductConsultation() {
       <div className="pc-search-row">
         <label className="pc-search-field">
           <Search size={20} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Trecho do código, EAN ou produto#marca" autoComplete="off" inputMode="search" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Código, EAN, produto#marca ou marca#produto" autoComplete="off" inputMode="search" />
           {query && <button onClick={() => setQuery("")} aria-label="Limpar"><X size={18} /></button>}
         </label>
         <button className="pc-camera-button" onClick={openCameraScanner} aria-label="Ler código pela câmera"><Camera /></button>
@@ -325,9 +325,9 @@ export default function ProductConsultation() {
         <span>{resultLabel}</span>
         {loading && <span className="pc-spinner"><RefreshCw size={15} /></span>}
       </div>
-      {page.partial && <p className="pc-search-note">{query.includes("#") ?
-        "Resultados limitados. Se estiver digitando, toque em Pesquisar produto para ampliar a busca." :
-        "Uma das consultas não respondeu. Tente novamente para conferir os dois tipos de código."}</p>}
+      {page.partial && <p className="pc-search-note">{/^\d+$/.test(query.trim()) ?
+        "Uma das consultas não respondeu. Tente novamente para conferir os dois tipos de código." :
+        "Resultados limitados. Toque em Pesquisar produto para ampliar ou refine os termos."}</p>}
       {configured === false && role && <button className="pc-config-warning" onClick={() => setConfigureOpen(true)}>Configurar acesso à consulta</button>}
       {error && <p className="pc-error">{error}</p>}
       {role === "mestre" && query.trim().length >= 2 && <button className="pc-diagnostic" onClick={() => void handleDiagnostic()}><ClipboardCopy size={16} /> Copiar diagnóstico</button>}
@@ -342,8 +342,8 @@ export default function ProductConsultation() {
         </button>)}
       </>}
       {query.trim().length >= 2 && !loading && !page.items.length && !page.hints?.length && !error && <div className="pc-empty">
-        <Search size={28} /><strong>Nenhum produto encontrado</strong>
-        <span>{/^\d+$/.test(query.trim()) ? "Nenhum EAN ou código interno compatível nos resultados disponíveis." : "Tente parte do nome ou use produto#marca."}</span>
+        <Search size={28} /><strong>{page.partial ? "Nenhum resultado confirmado nesta busca" : "Nenhum produto encontrado"}</strong>
+        <span>{/^\d+$/.test(query.trim()) ? "Nenhum EAN ou código interno compatível nos resultados disponíveis." : "Tente parte do nome ou use produto#marca em qualquer ordem."}</span>
       </div>}
     </section>
 
