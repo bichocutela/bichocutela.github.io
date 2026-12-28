@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectDescription, consult, descriptionSeeds, exactProduct, identifierRank } from "../../../../supabase/functions/product-consultation/search";
+import { collectDescription, consult, descriptionKey, descriptionSeeds, exactProduct, identifierRank } from "../../../../supabase/functions/product-consultation/search";
 import { matchingConsultationHints, queryIdentifiers } from "./consultationIdentifiers";
 
 describe("Consultar Preços no PWA", () => {
@@ -39,14 +39,16 @@ describe("Consultar Preços no PWA", () => {
     const read = vi.fn(async () => ({ items: rows, totalPages: 1 }));
     const result = await consult(read, "chocolate#kitkat", 0, false);
     expect(result.items).toEqual([rows[3], rows[0]]);
-    expect(read).toHaveBeenCalledWith("description", "chocolate", 0, 100);
+    expect(read).toHaveBeenCalledWith("description", "chocolate", 0, 250);
+    expect((await consult(read, "Kit Kat#chocolate", 0, false)).items).toEqual([rows[3], rows[0]]);
   });
 
   it("faz uma segunda busca curta quando a origem distingue acentos", async () => {
     const rows = [{ code: "1", description: "Feijão Tio João" }, { code: "2", description: "Feijão Tio Joãozinho" }];
     const read = vi.fn(async (_field: string, seed: string) => ({ items: seed === "feij" ? rows : [], totalPages: 1 }));
     expect((await consult(read, "feijao#tiojoao", 0, true)).items).toEqual([rows[0]]);
-    expect(read.mock.calls.map(call => call[1])).toEqual(["feijao", "feij"]);
+    expect(read.mock.calls.map(call => call[1])).toContain("feij");
+    expect(read.mock.calls.length).toBeLessThanOrEqual(6);
   });
 
   it("limita consultas comuns e preserva o limite na pesquisa com marca", async () => {
@@ -66,9 +68,56 @@ describe("Consultar Preços no PWA", () => {
       totalPages: seed === "chocolate" ? 80 : 1,
     }));
     expect((await consult(read, "chocolate#kitkat", 0, false)).items).toEqual([row]);
-    expect(read.mock.calls.map(call => call[1])).toEqual(["chocolate", "kitkat", "kit kat"]);
+    expect(read.mock.calls.map(call => call[1])).toEqual(expect.arrayContaining(["chocolate", "kitkat", "kit kat"]));
+    expect(read.mock.calls.length).toBeLessThanOrEqual(24);
   });
 
+
+
+  it("une produto e marca com ou sem acentos em qualquer ordem, mesmo em campos separados", async () => {
+    const rows = [
+      {code:"1",description:"Feijão Nordestão Carioca"},
+      {code:"2",description:"Feijao Nordestao Preto"},
+      {code:"3",description:"Feijão Carioca",brand:{name:"Nordestão"}},
+      {code:"4",description:"Feijão Outra Marca"},
+      {code:"5",description:"Arroz Nordestão"},
+      {code:"6",description:"Feijão Nordestãozinho"},
+    ];
+    const read = vi.fn(async (_field:string,seed:string,page:number,size:number) => {
+      const matching = rows.filter(r=>r.description.toLowerCase().includes(seed));
+      return {items:matching.slice(page*size,(page+1)*size),totalPages:Math.ceil(matching.length/size)};
+    });
+    for (const query of ["feijao#nordestao","nordestao#feijao","FEIJÃO#NORDESTÃO","Nordestão#feijão"]) {
+      const explicit = await collectDescription(read,query,false);
+      expect(explicit.items.map(r=>r.code).sort()).toEqual(["1","2","3"]);
+      expect((await collectDescription(read,query,true)).items.map(r=>r.code).sort()).toEqual(["1","2","3"]);
+      expect(descriptionKey(query)).toBe(descriptionKey("feijao#nordestao"));
+    }
+  });
+
+  it("encontra o produto em páginas posteriores e não para após achar uma grafia", async () => {
+    const rows = [
+      ...Array.from({length:270},(_,i)=>({code:"f"+i, description:"Feijao outra marca "+i})),
+      ...Array.from({length:270},(_,i)=>({code:"n"+i, description:"Nordestao arroz "+i})),
+      {code:"1",description:"Feijao Nordestao"},
+      {code:"2",description:"Feijão Nordestão"}
+    ];
+    const read = vi.fn(async (_field:string,seed:string,page:number,size:number) => {
+      const matching=rows.filter(r=>r.description.toLowerCase().includes(seed));
+      return {items:matching.slice(page*size,(page+1)*size),totalPages:Math.ceil(matching.length/size)};
+    });
+    expect((await collectDescription(read,"nordestao#feijao",false)).items.map(r=>r.code).sort()).toEqual(["1","2"]);
+    expect(read.mock.calls.some(call=>call[2]>0)).toBe(true);
+  });
+
+  it("mantém Dark e Kit Kat juntos, inclusive com ordem reversa e marca composta", async () => {
+    const rows=[{code:"1",description:"Chocolate Kit Kat Dark"},{code:"2",description:"Chocolate KitKat Dark"},
+      {code:"3",description:"Chocolate KitKater Dark"},{code:"4",description:"Chocolate Kit Kat branco"},
+      {code:"5",description:"Chocolate Kit recheio Kat Dark"},{code:"6",description:"Chocolate Dark",brand:"Kit Kat"}];
+    const read=vi.fn(async (_field:string,seed:string)=>({items:rows.filter(r=>r.description.toLowerCase().includes(seed)),totalPages:1}));
+    for (const q of ["dark#kitkat","kitkat#dark","DARK#KIT KAT","kit kat#dark"])
+      expect((await collectDescription(read,q,false)).items.map(r=>r.code).sort()).toEqual(["1","2","6"]);
+  });
 
   it("une 242 produtos sem acento e 135 com acento, em todas as páginas", async () => {
     const rows = [

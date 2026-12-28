@@ -31,9 +31,14 @@ const tokens = (value: string) => normalize(value).split(" ").filter(Boolean);
 const portugueseForms: Record<string, string> = {
   a: "aáàâã", e: "eéê", i: "ií", o: "oóôõ", u: "uúü", c: "cç",
 };
-export function descriptionKey(query: string) { return normalize(query); }
+export function hashGroups(query: string): string[] {
+  return [...new Set(query.split("#").map(normalize).filter(Boolean))].sort();
+}
+export function descriptionKey(query: string) {
+  return query.includes("#") ? "#" + hashGroups(query).join("#") : normalize(query);
+}
 export function descriptionSeeds(query: string) {
-  const key = descriptionKey(query);
+  const key = normalize(query);
   if (!key) return [];
   let best = "", variants = Infinity;
   for (const word of key.split(" ")) {
@@ -54,11 +59,33 @@ export function descriptionSeeds(query: string) {
   return [...new Set([key, ...seeds.filter(Boolean)])];
 }
 
+
+/** The order of the groups is not meaningful. Search the canonical names,
+ * then their accent anchors and spaced compound alternatives, interleaved
+ * so a common product name cannot exhaust the budget before the brand. */
+export function hashSeeds(groups: string[]): string[] {
+  const lists = groups.map(group => descriptionSeeds(group));
+  const compoundAliases = new Map([["kitkat", ["kit kat"]], ["tiojoao", ["tio joao", "tio joão"]]]);
+  const combined = [...groups];
+  for (const list of lists) if (list[1]) combined.push(list[1]);
+  for (const group of groups) {
+    const compact = group.replaceAll(" ", "");
+    combined.push(...(compoundAliases.get(compact) ?? []));
+    if (group.includes(" ")) combined.push(compact);
+    else if (group.length >= 6) combined.push(group.slice(0, 4));
+  }
+  for (let i = 1; i < Math.max(...lists.map(list => list.length)); i++)
+    for (const list of lists) if (list[i]) combined.push(list[i]);
+  return [...new Set(combined.filter(Boolean))];
+}
+
 export type DescriptionSnapshot = { items: Row[]; partial: boolean };
 export async function collectDescription(read: ReadPage, query: string, preview: boolean): Promise<DescriptionSnapshot> {
-  const key = descriptionKey(query);
-  if (!key) return { items: [], partial: false };
-  const seeds = descriptionSeeds(query);
+  const key = normalize(query);
+  const isHash = query.includes("#");
+  const groups = isHash ? hashGroups(query) : [];
+  if (!key || (isHash && groups.length < 2)) return { items: [], partial: false };
+  const seeds = isHash ? hashSeeds(groups) : descriptionSeeds(query);
   // Autocomplete remains bounded; explicit search can cover more pages. A
   // round-robin prevents a broad unaccented seed starving other spellings.
   const budget = preview ? (key.length <= 3 ? 1 : 6) : 24;
@@ -84,7 +111,7 @@ export async function collectDescription(read: ReadPage, query: string, preview:
       else if (pages !== plan.total) throw new Error("upstream_changed");
       if (index + 1 < plan.total && !rows.length) throw new Error("upstream_incomplete");
       for (const row of rows) {
-        if (!normalize(text(row.description)).includes(key)) continue;
+        if (isHash ? !matchesHashGroups(row, groups) : !normalize(text(row.description)).includes(key)) continue;
         const id = text(row.id);
         const identity = rowKey(row);
         found.set(identity === '["",""]' ? id || text(row.description) : identity, row);
@@ -113,13 +140,19 @@ function matchesCompound(haystack: string, needle: string) {
   });
 }
 
-function qualifiersMatch(item: Row, product: string, qualifiers: string[]) {
+function matchesHashGroups(item: Row, groups: string[]) {
   const description = text(item.description);
-  const brand = [item.brand, item.brandName, item.manufacturer, item.manufacturerName]
+  const brands = [item.brand, item.brandName, item.manufacturer, item.manufacturerName]
     .map(value => typeof value === "object" && value ? text((value as Row).name ?? (value as Row).description) : text(value));
-  const productWords = tokens(product);
-  return productWords.length > 0 && productWords.every(word => tokens(description).some(candidate => candidate.includes(word)))
-    && qualifiers.every(qualifier => [description, ...brand].some(value => matchesCompound(value, qualifier)));
+  const descMatches = (group: string) => matchesCompound(description, group);
+  const brandMatches = (group: string) => brands.some(value => matchesCompound(value, group));
+  // Both terms are required, regardless of which appeared first. Exact word
+  // compounds protect Kit Kat from KitKater and avoid matching separated parts.
+  // A partial product word remains valid when a separate explicit brand matches.
+  const hasExplicitBrand = groups.some(brandMatches);
+  const productMatches = (group: string) => descMatches(group) ||
+    (hasExplicitBrand && tokens(group).every(word => tokens(description).some(candidate => candidate.includes(word))));
+  return groups.some(productMatches) && groups.every(group => productMatches(group) || brandMatches(group));
 }
 
 /** Uses only the requested page for codes; automatic text previews are bounded separately. */
@@ -148,55 +181,5 @@ export async function consult(read: ReadPage, query: string, page: number, previ
       partial: pages.length !== fields.length };
   }
 
-  if (!query.includes("#")) return descriptionPage(await collectDescription(read, query, preview), page);
-  const [product, ...rawQualifiers] = query.split("#").map(value => value.trim());
-  const qualifiers = rawQualifiers.filter(Boolean);
-  if (!product || !qualifiers.length) return { items: [], pageIndex: 0, totalPages: 0, totalCount: 0 };
-  const seed = normalize(product);
-  if (!seed) return { items: [], pageIndex: 0, totalPages: 0, totalCount: 0 };
-  const scanLimit = preview ? 1 : 6;
-  const size = preview ? 30 : 100;
-  const found = new Map<string, Row>();
-  let limited = false;
-
-  const firstPages = new Map<string, Row>();
-  async function collect(value: string, limit = scanLimit) {
-    const first = firstPages.get(value) ?? await read("description", value, 0, size);
-    firstPages.set(value, first);
-    const total = Math.max(1, pageCount(first));
-    for (let index = 0; index < Math.min(total, limit); index++) {
-      const batch = index === 0 ? first : await read("description", value, index, size);
-      for (const item of rowsOf(batch)) {
-        if (qualifiersMatch(item, product, qualifiers)) {
-          const key = rowKey(item) === '["",""]' ? text(item.id ?? item.description) : rowKey(item);
-          found.set(key, item);
-        }
-      }
-    }
-    return { truncated: total > limit, empty: rowsOf(first).length === 0 };
-  }
-
-  const first = await collect(seed, 1);
-  if (!found.size && first.empty && seed.length > 4) {
-    limited = (await collect(seed.slice(0, 4), preview ? 1 : 2)).truncated || limited;
-  }
-  if (first.truncated || !found.size) {
-    // A common name (e.g. chocolate) can fill many ACP pages before the requested brand.
-    // Narrow it upstream by querying the brand as a separate seed, then require both terms locally.
-    const brand = normalize(qualifiers[0]);
-    const variants = new Map([["kitkat", ["kit kat"]], ["tiojoao", ["tio joão", "tio joao"]]]);
-    const seeds = new Set([brand, ...(variants.get(normalize(brand).replaceAll(" ", "")) ?? [])]);
-    seeds.delete(seed);
-    for (const candidate of seeds) {
-      if (candidate.length < 3) continue;
-      limited = (await collect(candidate, preview ? 1 : 2)).truncated || limited;
-    }
-  }
-  if (first.truncated) {
-    if (!preview && !found.size) limited = (await collect(seed)).truncated || limited;
-    else limited = true;
-  }
-  const matches = [...found.values()].sort(alphabetic);
-  return { items: matches.slice(page * 20, (page + 1) * 20), pageIndex: page,
-    totalPages: Math.ceil(matches.length / 20), totalCount: matches.length, partial: limited };
+  return descriptionPage(await collectDescription(read, query, preview), page);
 }

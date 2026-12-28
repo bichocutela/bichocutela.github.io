@@ -190,7 +190,7 @@ function cleanQuery(value: unknown) {
 }
 
 async function searchProducts(query: string, page: number, categoryId: string, fresh: boolean, preview = false) {
-  const ordinaryDescription = !/^\d+$/.test(query) && !query.includes("#");
+  const ordinaryDescription = !/^\d+$/.test(query);
   const cacheKey = JSON.stringify(["search", query, page, categoryId, preview]);
   const cached = responseCache.get(cacheKey);
   if (!fresh && cached && cached.expiresAt > Date.now()) return cached.payload;
@@ -205,7 +205,7 @@ async function searchProducts(query: string, page: number, categoryId: string, f
     const previous = descriptionCache.get(key);
     if (!fresh && previous && previous.expiresAt > Date.now()) return descriptionPage(previous.snapshot, page);
     const snapshot = await collectDescription(read, query, preview);
-    // Reuse exactly the same collected set between pages and accent spellings.
+    // Reuse exactly the same collected set between pages, accent spellings and reversed # groups.
     descriptionCache.delete(key);
     descriptionCache.set(key, { expiresAt: Date.now() + 20_000, snapshot });
     while (descriptionCache.size > 12) descriptionCache.delete(descriptionCache.keys().next().value!);
